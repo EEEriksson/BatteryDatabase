@@ -1,4 +1,5 @@
 import os
+from contextlib import closing
 from datetime import datetime
 import psycopg2
 from dotenv import load_dotenv
@@ -16,7 +17,7 @@ def get_db_connection():
 
 
 def save_pair_to_db(
-    user_id: str,
+    user_id: str | None,
     instrument_id: str,
     experiment_name: str,
     metadata_path: str,
@@ -24,6 +25,9 @@ def save_pair_to_db(
     cell_id: str | None = None,
     *,
     measured_at: datetime | None = None,
+    header_json: str,
+    header_filename: str,
+    data_filename: str,
 ):
     conn = get_db_connection()
     cur = conn.cursor()
@@ -39,6 +43,10 @@ def save_pair_to_db(
     try:
         cur.execute(query, (user_id, instrument_id, experiment_name, metadata_path, data_path, cell_id, measured_at))
         pair_id = cur.fetchone()[0]
+        cur.execute("""
+            INSERT INTO test_headers (pair_id, header, header_filename, data_filename)
+            VALUES (%s, %s::jsonb, %s, %s)
+        """, (pair_id, header_json, header_filename, data_filename))
         conn.commit()
         return pair_id
     except Exception as e:
@@ -173,3 +181,62 @@ def get_tests_by_user(username: str, measured_from=None, measured_before=None):
     finally:
         cur.close()
         conn.close()
+
+
+_CATALOG = """
+    SELECT fp.pair_id, fp.experiment_name, fp.measured_at, fp.created_at,
+           u.username, i.model_name AS instrument_name, c.cell_name,
+           e.schema_version, e.tester_id, e.serial_number, e.location,
+           e.firmware_version, e.last_calibration_date, e.device_id,
+           d.manufacturer, d.device_model, d.family, d.file_name, d.timezone,
+           d.channel_number, d.operator_name, d.test_type, d.procedure_name,
+           d.description, d.project, d.comment, d.spacing_type,
+           d.lin_separation, d.log_separation, d.log_unit,
+           e.attributes->'Device Chemistry Common Name'->>'value' AS chemistry,
+           e.attributes->'Nominal Capacity' AS capacity,
+           e.attributes->'Project Code'->>'value' AS project_code
+    {extra}
+    FROM file_pairs fp
+    LEFT JOIN users u USING (user_id)
+    LEFT JOIN instruments i USING (instrument_id)
+    LEFT JOIN cells c USING (cell_id)
+    LEFT JOIN test_equipment e USING (pair_id)
+    LEFT JOIN test_details d USING (pair_id)
+"""
+
+
+def _rows(sql, params):
+    with closing(get_db_connection()) as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
+        columns = [field[0] for field in cur.description]
+        return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+
+def search_tests(q, measured_from, measured_before, limit, offset):
+    predicates, params = [], []
+    if q.strip():
+        predicates.append("""strpos(lower(concat_ws(' ', fp.experiment_name,
+            c.cell_name, i.model_name, u.username, fp.pair_id, e.tester_id,
+            e.serial_number, e.location, e.firmware_version, e.attributes::text,
+            d.manufacturer, d.device_model, d.family, d.file_name, d.operator_name,
+            d.test_type, d.procedure_name, d.description, d.project, d.comment)), lower(%s)) > 0""")
+        params.append(q.strip())
+    if measured_from:
+        predicates.append("fp.measured_at >= %s")
+        params.append(measured_from)
+    if measured_before:
+        predicates.append("fp.measured_at < %s")
+        params.append(measured_before)
+    sql = _CATALOG.format(extra="")
+    if predicates:
+        sql += " WHERE " + " AND ".join(predicates)
+    sql += " ORDER BY fp.measured_at DESC NULLS LAST, fp.pair_id LIMIT %s OFFSET %s"
+    return _rows(sql, params + [limit, offset])
+
+
+def find_test(pair_id):
+    sql = _CATALOG.format(extra=""", fp.metadata_path, fp.data_path, h.header,
+        h.header_filename, h.data_filename""")
+    rows = _rows(sql + " LEFT JOIN test_headers h USING (pair_id) WHERE fp.pair_id = %s",
+                 (str(pair_id),))
+    return rows[0] if rows else None

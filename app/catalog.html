@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Battery tests · Cell Lab</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#17243a;--sub:#5b6b82;--line:#dfe5ec;--blue:#3954d6;--pale:#eef2ff}
+body{margin:0;color:var(--ink);background:#f6f8fb;font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+body:has(dialog[open]){overflow:hidden}
+header{background:white;border-bottom:1px solid var(--line)}
+nav,main{width:min(1190px,92%);margin:auto}
+nav,.row,.tools,button,a,.brand,footer,.search,label.file{display:flex;align-items:center;gap:10px}
+nav{height:70px;gap:36px}
+.brand{font-size:19px;letter-spacing:-.6px;font-weight:700}
+.brand svg{height:34px;width:34px}
+.active{display:flex;height:100%;align-items:center;border-bottom:3px solid var(--blue);padding:3px 6px 0;color:var(--blue);font-weight:600}
+nav a{margin-left:auto;color:var(--sub)}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button,input,a{font:inherit;color:inherit}
+button,a{cursor:pointer;text-decoration:none;font-weight:600;justify-content:center}
+button{border:1px solid var(--line);border-radius:8px;padding:0 14px;min-height:40px;background:white}
+button:hover,a:hover,.file:hover{color:var(--blue);background:#f6f8ff}
+button:disabled{opacity:.42;cursor:default}
+.primary{background:var(--blue);color:white;border-color:transparent;box-shadow:0 2px 4px #20348b20;padding:0 18px;min-height:44px}
+.primary:hover{background:#293fb6;color:white}
+:focus-visible,.search:focus-within,.file:focus-within{outline:3px solid #aebffd;outline-offset:2px}
+h1,h2,h3,p{margin:0}h1{font-size:32px;letter-spacing:-1.1px}h2{font-size:22px;letter-spacing:-.5px}
+h3{font-size:17px}p,footer,small{color:var(--sub)}
+.row,footer{justify-content:space-between}
+.heading{margin:42px 0 26px}
+.heading p{margin-top:4px;font-size:15px}
+article,dialog{background:white;border:1px solid var(--line);border-radius:15px;box-shadow:0 3px 10px #142d5105;overflow:hidden}
+.tools{padding:18px 20px;flex-wrap:wrap}
+.search,input[type=date]{padding:0 12px;height:41px;border-radius:8px;border:1px solid #d6deea}
+.search{width:min(480px,100%);margin-right:auto;color:var(--sub)}
+.search input{border:none;outline:none;width:100%;color:var(--ink);min-width:0}
+::placeholder{color:#748196}
+.icon{padding:0;width:40px;color:var(--sub)}
+#dates{border-top:1px solid var(--line);background:#fbfcff}
+#dates label{display:flex;align-items:center;gap:8px}
+[aria-expanded=true]{background:var(--pale);color:var(--blue)}
+table{border-collapse:collapse;width:100%;text-align:left}
+th,td{border-top:1px solid #e6eaf0;padding:16px 14px}
+th{background:#f8fafd;color:var(--sub);font-weight:600;font-size:13px;padding-block:12px}
+td:first-child,th:first-child{padding-left:22px}
+th:last-child,td:last-child{padding-right:22px}
+td{overflow-wrap:anywhere;max-width:230px;font-variant-numeric:tabular-nums}
+td small{display:block;font-size:12px;margin-top:3px}
+tbody tr{cursor:pointer}tbody tr:hover{background:#f8faff}
+td button{border:0;padding:0;background:none;text-align:left;justify-content:start;min-height:32px;overflow-wrap:anywhere;max-width:100%}
+.wave,.tag{background:var(--pale);color:var(--blue);border-radius:8px;padding:8px;display:inline-flex}
+.tag{padding:3px 9px;border-radius:6px;color:#186d63;background:#e6f7f1;font-size:12px;font-weight:600}
+td:last-child{width:40px;color:#73829a}
+#empty{text-align:center;padding:32px 18px 38px;border-top:1px solid var(--line)}
+#empty svg{width:180px;height:126px;margin-bottom:12px}
+#empty h2{font-size:20px}
+#empty p{max-width:365px;margin:6px auto 20px}
+#empty button{margin:auto;color:var(--blue);border-color:#cdd7fa}
+footer{padding:12px 20px;border-top:1px solid var(--line);font-size:13px}
+footer button{min-height:34px;padding:0 10px}
+dialog{padding:26px;width:min(510px,94vw);max-height:94dvh;color:inherit;overflow:auto;box-shadow:0 15px 70px #11243c29}
+dialog::backdrop{background:#15213c60}
+dialog p{margin:8px 0 18px}
+dialog .close{border:none}
+#detail{margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(570px,100%);border-radius:0;overflow-wrap:anywhere}
+#detail h2{margin-top:20px}
+#detail a,.file{justify-content:start;gap:14px;padding:14px;border:1px solid var(--line);border-radius:10px;margin:10px 0}
+#detail a svg:last-child{margin-left:auto;color:var(--blue)}
+#detail small,.file small{display:block;font-size:13px;font-weight:400;overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:45% 1fr;margin:10px 0 24px}
+dt,dd{margin:0;padding:8px 0;border-bottom:1px solid #edf0f5}
+dt{color:var(--sub);padding-right:8px}dt:first-letter{text-transform:uppercase}
+details{margin-top:24px}summary,.file{cursor:pointer;font-weight:600}
+pre{white-space:pre-wrap;padding:14px;background:#f6f8fb;border-radius:10px}
+.file{position:relative;border-style:dashed;padding:20px;overflow:hidden}
+.file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.file:has(:valid){border-style:solid;border-color:#95b9ac;background:#f6fcf9}
+#pair button{width:100%;margin-top:18px}
+[role=alert]{color:#a72935}
+[hidden]{display:none!important}
+@media(max-width:900px){.search{flex:1;min-width:220px}td,th{padding:12px 8px}.wave{display:none}}
+@media(max-width:740px){
+nav{height:60px;gap:14px}.active{display:none}
+.heading{margin:24px 0 18px}h1{font-size:24px}.heading p{display:none}.primary{padding:0 11px}
+.tools{padding:12px}.search{flex-basis:100%}.icon{margin-left:auto}
+#dates label{justify-content:space-between;width:100%}
+table,tbody{display:block}thead,td:last-child{display:none}
+tbody tr{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line);padding:10px 14px;gap:8px}
+td,td:first-child{padding:0;border:none;max-width:none;min-width:0}
+td:first-child{grid-column:span 2}td[data-label]:before{display:block;content:attr(data-label);font-size:12px;color:var(--sub);margin-bottom:3px}
+footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
+}
+</style>
+<header><nav>
+<div class="brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="9" stroke="none" fill="#3954d6"/><path stroke="white" d="M7 17h5l3-8 4 16 3-8h5"/></svg>Cell Lab</div>
+<span class="active">Test catalog</span>
+<a href="/docs" target="_blank" rel="noopener">API docs <i data-icon="external"></i></a>
+</nav></header>
+<main>
+<div class="row heading"><div><h1>Battery tests</h1><p>Browse test records, inspect cell properties and download files.</p></div>
+<button class="primary" id="add"><i data-icon="plus"></i>Upload test</button></div>
+<article>
+<form id="filters">
+<div class="tools">
+<label class="search"><i data-icon="search"></i><input aria-label="Search tests" name="q" type="search" maxlength="200" placeholder="Search tests, cells, instruments or projects"></label>
+<button id="toggle" type="button" aria-expanded="false" aria-controls="dates"><i data-icon="calendar"></i><span>Date range</span></button>
+<button class="icon" aria-label="Refresh tests" title="Refresh tests"><i data-icon="refresh"></i></button>
+</div>
+<div class="tools" id="dates" hidden><label>From (UTC)<input type="date" name="start"></label><label>Through (UTC)<input type="date" name="end"></label><button type="reset">Clear all filters</button></div>
+</form>
+<table id="list" aria-label="Battery tests"><thead><tr><th>Experiment</th><th>Cell</th><th>Instrument</th><th>Chemistry</th><th>Measured (UTC) ↓</th><th></th></tr></thead><tbody id="results"></tbody></table>
+<div id="empty" hidden>
+<svg viewBox="0 0 180 126" aria-hidden="true">
+<ellipse cx="90" cy="68" rx="75" ry="51" fill="#f3f6ff" stroke="none"/>
+<g stroke="#b3c4fa"><path d="M18 45h8m-4-4v8m126 34h10m-5-5v10"/><circle cx="150" cy="26" r="3"/><circle cx="31" cy="94" r="2"/></g>
+<g stroke="#93a7ee"><rect x="53" y="16" width="79" height="91" rx="8" fill="#e1e9ff" transform="rotate(10 93 60)"/>
+<rect x="45" y="22" width="81" height="90" rx="8" fill="white" transform="rotate(-6 85 67)"/></g>
+<g transform="rotate(-6 85 67)"><path d="M58 37h30m-30 7h17M58 93h52m-52 7h30" stroke="#cfdbf9" stroke-width="3"/>
+<path d="M55 71h11l6-10 6 17 9-27 8 29 6-14 3 5h11" stroke="#3954d6" stroke-width="2.6"/></g>
+<circle cx="123" cy="96" r="17" stroke="white" stroke-width="3" fill="#3954d6"/><path d="M116 96h14m-7-7v14" stroke="white" stroke-width="2.4"/>
+</svg>
+<h2></h2><p></p><button></button></div>
+<footer><span id="status" role="status">Loading…</span><div class="row"><button id="prev" aria-label="Previous page"><i data-icon="back"></i>Previous</button><button id="next" aria-label="Next page">Next<i data-icon="right"></i></button></div></footer>
+</article></main>
+<dialog id="detail" aria-labelledby="title"><div class="row"><strong>Test details</strong><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
+<h2 id="title"></h2><p id="info"></p><a id="headerLink" download></a><a id="dataLink" download></a>
+<div id="fields"></div><details><summary>JSON header</summary><pre id="metadata"></pre></details></dialog>
+<dialog id="upload" aria-labelledby="uploadTitle"><div class="row"><h2 id="uploadTitle">Upload test</h2><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
+<p>Select the two files from the same battery test.</p>
+<form id="pair">
+<label class="file"><i data-icon="file"></i><span>JSON header<small>Choose a .json file</small></span><input type="file" name="metadata_file" required accept=".json,application/json"></label>
+<label class="file"><i data-icon="wave"></i><span>Measurement data<small>Choose a data file</small></span><input type="file" name="data_file" required></label>
+<div role="alert" id="error"></div><button class="primary">Upload test</button></form></dialog>
+<script>
+const $ = id => document.getElementById(id)
+const paths = {
+  search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
+  plus:'M12 4v16M4 12h16', close:'M5 5l14 14M5 19L19 5',
+  calendar:'M3 5h18v16H3zM3 10h18M8 3v4m8-4v4',
+  external:'M14 3h7v7m0-7L10 14M9 5H4v15h15v-5',
+  refresh:'M20 5v6h-6m6 0a8 8 0 1 0-1 6',
+  right:'M9 5l7 7-7 7',back:'M15 5l-7 7 7 7',
+  wave:'M2 12h5l3-9 4 18 3-9h5', file:'M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h4',
+  download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5'
+}
+function icon(name){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('aria-hidden','true')
+  const path=document.createElementNS(svg.namespaceURI,'path')
+  path.setAttribute('d',paths[name])
+  svg.append(path)
+  return svg
+}
+document.querySelectorAll('i[data-icon]').forEach(i=>i.replaceWith(icon(i.dataset.icon)))
+const el=(tag,text='')=>{const node=document.createElement(tag);node.textContent=text;return node}
+const stamp=t=>t ? new Date(t).toISOString().slice(0,19).replace('T',' ') : '—'
+let offset=0, query=new URLSearchParams(), revision=0, pending, selected=0
+const size=25
+async function request(url, options) {
+  const response = await fetch(url,options)
+  if (!response.ok) {
+    const body = await response.json().catch(()=>({}))
+    throw Error(typeof body.detail === 'string' ? body.detail : 'Request failed ('+response.status+')')
+  }
+  return response.json()
+}
+function value(item) {
+  if(item==null) return '—'
+  if(typeof item!=='object') return String(item)
+  if(!Object.hasOwn(item,'value')) return JSON.stringify(item)
+  return [value(item.value),item.unit].filter(Boolean).join(' ')
+}
+function fields(title,items) {
+  if(!items || !Object.keys(items).length) return
+  const dl=el('dl')
+  for(const [key,item] of Object.entries(items))
+    dl.append(el('dt',key.replaceAll('_',' ')),el('dd',value(item)))
+  $('fields').append(el('h3',title),dl)
+}
+async function show(id) {
+  const current=++selected
+  try {
+    const t=await request('/tests/'+id)
+    if(current!==selected) return
+    $('title').textContent=t.experiment_name
+    $('info').textContent=[t.cell_name,t.tester_id ?? t.instrument_name,t.measured_at && stamp(t.measured_at)+' UTC'].filter(Boolean).join(' · ')
+    for(const kind of ['header','data']){
+      const link=$(kind+'Link')
+      link.href='/tests/'+id+'/files/'+kind
+      const label=el('span',kind==='header'?'JSON header':'Measurement data')
+      label.append(el('small',t[kind+'_filename']))
+      link.replaceChildren(icon(kind==='header'?'file':'wave'),label,icon('download'))
+    }
+    $('fields').replaceChildren()
+    const h=t.header
+    const {test_conditions,signal_parameters,...test}=h?.test ?? {}
+    const {spacing,...signals}=signal_parameters ?? {}
+    const {attributes,...device}=h?.device ?? {}
+    fields('Test',{test_ID:id,operator:t.username,uploaded_UTC:stamp(t.created_at),schema_version:h?.schema_version,...test})
+    fields('Instrument',h?.instrument ?? {model:t.instrument_name})
+    fields('Device',device)
+    fields('Device attributes',attributes)
+    fields('Test conditions',test_conditions)
+    fields('Signal parameters',signals)
+    fields('Frequency spacing',spacing)
+    $('metadata').textContent=h ? JSON.stringify(h,null,2) : 'Header unavailable'
+    $('detail').querySelector('details').open=false
+    $('detail').showModal()
+    $('detail').scrollTop=0
+  } catch(e) { $('status').textContent=e.message }
+}
+function addRow(t){
+  const row=$('results').insertRow()
+  row.onclick=()=>show(t.pair_id)
+  const button=el('button'),symbol=el('span'),title=el('span',t.experiment_name)
+  symbol.className='wave'
+  symbol.append(icon('wave'))
+  const subtitle=[t.project || t.project_code,t.operator_name || t.username].filter(Boolean)
+  if(subtitle.length) title.append(el('small',subtitle.join(' · ')))
+  button.append(symbol,title)
+  row.insertCell().append(button)
+  function cell(label,text,sub){
+    const td=row.insertCell()
+    td.dataset.label=label
+    td.textContent=text || '—'
+    if(sub) td.append(el('small',sub))
+    return td
+  }
+  cell('Cell',t.cell_name,t.capacity && value(t.capacity))
+  cell('Instrument',t.tester_id || t.instrument_name,t.tester_id && t.instrument_name)
+  const chemistry=cell('Chemistry')
+  if(t.chemistry){
+    const tag=el('span',t.chemistry)
+    tag.className='tag'
+    chemistry.replaceChildren(tag)
+  }
+  const [day,time]=stamp(t.measured_at).split(' ')
+  cell('Measured (UTC)',day,time)
+  row.insertCell().append(icon('right'))
+}
+function empty(title,description,action,callback){
+  const box=$('empty')
+  box.hidden=false
+  box.querySelector('h2').textContent=title
+  box.querySelector('p').textContent=description
+  const btn=box.querySelector('button')
+  btn.textContent=action
+  btn.onclick=callback
+}
+async function loadPage(start) {
+  const current=++revision
+  $('prev').disabled=$('next').disabled=true
+  $('status').textContent='Loading…'
+  try {
+    const page=await request('/tests?'+query+'&limit='+size+'&offset='+start)
+    if(current!==revision) return
+    offset=start
+    $('results').replaceChildren()
+    $('empty').hidden=true
+    page.tests.forEach(addRow)
+    const n=page.tests.length
+    if(!n) {
+      if(query.toString() || start) empty('No matching tests','Try a different search or date range.','Clear filters',()=>$('filters').reset())
+      else empty('Upload your first test','Add a JSON header and its measurement file to start building your test catalog.','Choose files',()=>$('add').click())
+    }
+    $('status').textContent=n && (start || page.has_more) ? 'Tests '+(start+1)+'–'+(start+n) : n+(n===1?' test':' tests')
+    $('prev').disabled=!start
+    $('next').disabled=!page.has_more
+  } catch(e) {
+    if(current!==revision) return
+    $('results').replaceChildren()
+    $('status').textContent='Unable to load tests'
+    empty('Could not load tests',e.message,'Try again',()=>loadPage(start))
+  }
+}
+$('prev').onclick=()=>loadPage(offset-size)
+$('next').onclick=()=>loadPage(offset+size)
+$('toggle').onclick=()=>{
+  $('dates').hidden=!$('dates').hidden
+  $('toggle').setAttribute('aria-expanded',String(!$('dates').hidden))
+}
+const {q,start,end}=$('filters').elements
+function filter(){
+  clearTimeout(pending)
+  query=new URLSearchParams()
+  if(q.value.trim()) query.set('q',q.value.trim())
+  if(start.value) query.set('measured_from',start.valueAsDate.toISOString())
+  if(end.value) query.set('measured_before',new Date(end.valueAsNumber+86400000).toISOString())
+  $('toggle').querySelector('span').textContent=start.value||end.value?'Date range •':'Date range'
+  loadPage(0)
+}
+$('filters').onsubmit=e=>{e.preventDefault();filter()}
+q.oninput=()=>{clearTimeout(pending);pending=setTimeout(filter,250)}
+start.onchange=end.onchange=()=>{
+  end.min=start.value
+  start.max=end.value
+  if($('filters').reportValidity()) filter()
+}
+$('filters').onreset=()=>{end.min=start.max='';queueMicrotask(filter)}
+for(const button of document.querySelectorAll('.close')) button.onclick=()=>button.closest('dialog').close()
+$('add').onclick=()=>{$('error').textContent='';$('upload').showModal()}
+for(const input of $('pair').querySelectorAll('input')){
+  const label=input.parentElement.querySelector('small'),hint=label.textContent
+  input.onchange=()=>{label.textContent=input.files[0]?.name ?? hint}
+  $('pair').addEventListener('reset',()=>label.textContent=hint)
+}
+$('pair').onsubmit=async e=>{
+  e.preventDefault()
+  const button=e.target.querySelector('button')
+  button.disabled=true
+  button.textContent='Uploading…'
+  $('error').textContent=''
+  try {
+    const result=await request('/upload-pair',{method:'POST',body:new FormData(e.target)})
+    $('upload').close()
+    e.target.reset()
+    $('filters').reset()
+    await show(result.pair_id)
+  } catch(err) { $('error').textContent=err.message }
+  finally {button.disabled=false;button.textContent='Upload test'}
+}
+loadPage(0)
+</script>
+</html>

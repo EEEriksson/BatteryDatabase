@@ -2,6 +2,80 @@
 
 The instrument sends a JSON header and a data file to the FastAPI service. PostgreSQL indexes the upload, and the original files are stored under `uploads/`.
 
+## Browse tests
+
+After starting Compose, open [Battery tests](http://localhost:8000/). Search by
+experiment, cell, instrument, operator, project, device model, test type,
+procedure, registered username or test UUID. The date
+filters include both selected UTC days. Select an experiment to view its header
+and download either original file. Anyone with network access to the API can
+read these files. Keep this instance on a trusted network.
+
+The API runs the SQL migrations on startup. Each new file_pairs row links to one
+test_headers row containing the parsed JSON and both original filenames. Raw
+files stay on disk. Existing tests use the header on disk and stored filenames.
+Measurement contents remain unparsed.
+
+- GET /tests supports q, limit (1–100, default 25), offset, measured_from
+  (inclusive) and measured_before (exclusive). Use timestamps with UTC offsets.
+- GET /tests/{pair_id} returns the indexed fields and parsed header.
+- GET /tests/{pair_id}/files/header and /files/data under the same test return attachments.
+- POST /upload-pair returns pair_id on success.
+
+Run unit tests with `python -m unittest discover -s tests` on Python 3.11+
+with requirements installed. After upgrading, verify a legacy pair and a new pair
+through the catalog. Compare both downloads with their originals.
+
+### Nested instrument headers
+
+For the nested format, supply instrument.model and device.device_id. They
+map to instruments.model_name and cells.cell_name. New uploads use the first
+available title from `test.test_name`, `experiment_name`, `test.file_name`
+and `device.device_id`. The declared file name is independent of the actual
+attachment name. `test.start_time` uses ISO 8601 with an offset and is stored
+in `file_pairs.measured_at`. The timezone label is preserved separately.
+Missing operator UUIDs and measurement times remain NULL. Date filters exclude
+undated tests. A supplied user_id must reference a registered user.
+
+The test_equipment SQL view exposes each pair's schema version, tester ID,
+model, serial number, location, firmware version, calibration date and device ID.
+The test_device_attributes view gives one row per attribute, keeping the
+original JSON value and optional unit. Both read from test_headers to preserve
+historical values. Use tester_id to distinguish instruments sharing a model.
+Location comes from `test.location` with a fallback to `instrument.location`.
+No unit conversion is performed.
+
+The local example in `data/example_instrument_upload.json` is a header.
+Upload it with the corresponding measurement file. PostgreSQL populates
+these tables in the same transaction as the header and backfills existing
+nested JSONB headers on startup.
+
+- `test_details` stores the device manufacturer, model and family, declared
+  filename, timezone, channel, operator, test type, procedure, description,
+  project, comment and linear/logarithmic spacing fields. Operator names
+  remain separate from registered accounts. Values containing `|` are
+  preserved literally.
+- `test_parameters` stores one row per named value in `test_conditions` or
+  `signal_parameters`, with its JSON value and optional unit. The structured
+  `spacing` object uses the dedicated columns in `test_details`.
+
+With the example present and PostgreSQL 16 configured, set
+`TEST_POSTGRES=1` to include the integration test. It uses a temporary
+transaction with its own schema and rolls back all writes.
+
+```sql
+SELECT e.tester_id, e.device_id, a.attribute_value, a.unit
+FROM test_equipment e
+JOIN test_device_attributes a USING (pair_id)
+WHERE a.attribute_name = 'Nominal Capacity';
+
+SELECT d.file_name, d.operator_name, d.project, p.section, p.name, p.value, p.unit
+FROM test_details d
+JOIN test_parameters p USING (pair_id)
+WHERE d.file_name = '2026-11-08_2_CompositeEIS.csv'
+ORDER BY p.section, p.name;
+```
+
 ## Test locally
 
 Start Docker Desktop. From the repository directory in PowerShell, create `.env` from the example if you are setting up a fresh database.

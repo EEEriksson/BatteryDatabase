@@ -1,0 +1,136 @@
+import json
+import tempfile
+import unittest
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi import HTTPException, UploadFile
+
+from app import main
+
+
+class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "uploads"
+        self.enterContext(patch.object(main, "UPLOAD_DIR", self.root))
+        self.header = dict(user_id=str(uuid4()), username="alice",
+                           instrument_name="EIS", timestamp="2026-01-02T03:04:05Z",
+                           extra={"unit": "V"})
+        self.pair_id = uuid4()
+
+    def upload(self):
+        return main.upload_file_pair(
+            UploadFile(BytesIO(json.dumps(self.header).encode()), filename="header.json"),
+            UploadFile(BytesIO(b"\x00\xff"), filename="sample.mat"),
+        )
+
+    @patch.object(main, "get_or_create_instrument", return_value="instrument")
+    @patch.object(main, "save_pair_to_db")
+    def test_round_trip(self, save, instrument):
+        save.return_value = self.pair_id
+        self.assertEqual(self.upload()["pair_id"], self.pair_id)
+        args, kwargs = save.call_args
+        self.assertEqual(json.loads(kwargs["header_json"]), self.header)
+        row = dict(metadata_path=args[3], data_path=args[4], header=None,
+                   header_filename=None, data_filename=kwargs["data_filename"])
+        with patch.object(main, "find_test", side_effect=lambda _: row.copy()):
+            detail = main.test_detail(self.pair_id)
+            self.assertEqual(detail["header"], self.header)
+            self.assertNotIn("metadata_path", detail)
+            response = main.download(self.pair_id, "data")
+            self.assertEqual(response.filename, "sample.mat")
+            self.assertEqual(Path(response.path).read_bytes(), b"\x00\xff")
+        with self.assertRaises(HTTPException) as error:
+            self.upload()
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(Path(args[4]).read_bytes(), b"\x00\xff")
+
+    @patch.object(main, "get_or_create_instrument", return_value="instrument")
+    @patch.object(main, "save_pair_to_db", side_effect=RuntimeError)
+    def test_failed_insert_cleans_up_both_files(self, save, instrument):
+        with self.assertRaises(RuntimeError):
+            self.upload()
+        self.assertFalse(any(f.is_file() for f in self.root.rglob("*")))
+
+    def test_blocks_outside_files(self):
+        for path in [Path(__file__), self.root / "missing"]:
+            with self.assertRaises(HTTPException) as error:
+                main.stored_file(path)
+            self.assertEqual(error.exception.status_code, 404)
+
+    @patch.object(main, "search_tests", return_value=[{"id": 1}, {"id": 2}])
+    def test_page(self, search):
+        page = main.list_tests("cell", limit=1, offset=4)
+        search.assert_called_once_with("cell", None, None, 2, 4)
+        self.assertEqual(page, {"tests": [{"id": 1}], "has_more": True})
+
+    def test_routes(self):
+        paths = main.app.openapi()["paths"]
+        self.assertIn("/tests/{pair_id}/files/{kind}", paths)
+        self.assertIn("/tests/by-user/{username}", paths)
+        self.assertTrue(Path(main.catalog().path).exists())
+
+    @patch.object(main, "get_or_create_cell", return_value="cell")
+    @patch.object(main, "get_or_create_instrument", return_value="instrument")
+    @patch.object(main, "save_pair_to_db")
+    def test_equipment(self, save, instrument, cell):
+        self.header = {
+            "schema_version": "1.0",
+            "instrument": {"model": "EIS-100", "serial_number": "0001",
+                           "tester_id": "LAB1_EIS-0001", "last_calibration_date": "2026-06-01"},
+            "device": {"device_id": "CELL-0001", "attributes": {
+                "Nominal Capacity": {"value": 3.0, "unit": "Ah"},
+                "Lot / Batch Number": {"value": "B-2026-114"},
+            }},
+        }
+        self.upload()
+        instrument.assert_called_once_with("EIS-100")
+        cell.assert_called_once_with("CELL-0001")
+        args, kwargs = save.call_args
+        self.assertIsNone(args[0])
+        self.assertEqual(args[2], "CELL-0001")
+        self.assertIsNone(kwargs["measured_at"])
+        self.assertEqual(json.loads(kwargs["header_json"]), self.header)
+        self.header["test"] = {"test_name": "A/B", "start_time": "2026-11-08T09:15:30Z"}
+        self.upload()
+        args, kwargs = save.call_args
+        self.assertEqual(args[2], "A/B")
+        self.assertEqual(kwargs["measured_at"].hour, 9)
+        self.assertEqual(Path(args[3]).parent, self.root / "pairs")
+
+    @patch.object(main, "get_or_create_cell", return_value="cell")
+    @patch.object(main, "get_or_create_instrument", return_value="instrument")
+    @patch.object(main, "save_pair_to_db")
+    def test_filename_and_parameters(self, save, instrument, cell):
+        self.header = {
+            "instrument": {"model": "Clarity"}, "device": {"device_id": "C1"},
+            "test": {"file_name": "scan.csv", "operator": "Test Operator",
+                     "signal_parameters": {"spacing": {"type": "lin", "lin_separation": 10}}},
+        }
+        self.upload()
+        self.assertEqual(save.call_args.args[2], "scan.csv")
+        self.assertIsNone(save.call_args.args[0])
+        self.assertEqual(json.loads(save.call_args.kwargs["header_json"]), self.header)
+
+    def test_invalid_test_details(self):
+        for test in ({"channel_number": True}, {"location": 3},
+                     {"test_conditions": {"start_voltage": {"unit": "V"}}},
+                     {"signal_parameters": {"spacing": {"type": "log", "log_separation": 5}}}):
+            with self.subTest(test=test), self.assertRaises(HTTPException) as error:
+                self.header = {"instrument": {"model": "Clarity"},
+                               "device": {"device_id": "C1"}, "test": test}
+                self.upload()
+            self.assertEqual(error.exception.status_code, 400)
+            self.assertFalse(self.root.exists())
+
+    def test_bad_attribute(self):
+        self.header = {"instrument": {"model": "EIS-100"},
+                       "device": {"device_id": "C1", "attributes": {"Mass": {"unit": "g"}}}}
+        with self.assertRaises(HTTPException) as error:
+            self.upload()
+        self.assertEqual(error.exception.status_code, 400)
+        self.assertFalse(self.root.exists())
