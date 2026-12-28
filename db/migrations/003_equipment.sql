@@ -11,7 +11,9 @@ SELECT pair_id, header->>'schema_version' AS schema_version,
        header->'instrument'->>'firmware_version' AS firmware_version,
        header->'instrument'->>'last_calibration_date' AS last_calibration_date,
        header->'device'->>'device_id' AS device_id,
-       header->'device'->'attributes' AS attributes
+       header->'device'->'attributes' AS attributes,
+       header#>>'{device,batch}' AS batch,
+       header#>>'{device,serial_number}' AS device_serial_number
 FROM test_headers;
 
 CREATE OR REPLACE VIEW test_device_attributes AS

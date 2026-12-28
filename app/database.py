@@ -188,6 +188,7 @@ _CATALOG = """
            u.username, i.model_name AS instrument_name, c.cell_name,
            e.schema_version, e.tester_id, e.serial_number, e.location,
            e.firmware_version, e.last_calibration_date, e.device_id,
+           e.batch, e.device_serial_number,
            d.manufacturer, d.device_model, d.family, d.file_name, d.timezone,
            d.channel_number, d.operator_name, d.test_type, d.procedure_name,
            d.description, d.project, d.comment, d.spacing_type,
@@ -218,7 +219,8 @@ def search_tests(q, measured_from, measured_before, limit, offset):
         predicates.append("""strpos(lower(concat_ws(' ', fp.experiment_name,
             c.cell_name, i.model_name, u.username, fp.pair_id, e.tester_id,
             e.serial_number, e.location, e.firmware_version, e.attributes::text,
-            d.manufacturer, d.device_model, d.family, d.file_name, d.operator_name,
+            e.batch, e.device_serial_number, d.manufacturer, d.device_model,
+            d.family, d.file_name, d.operator_name,
             d.test_type, d.procedure_name, d.description, d.project, d.comment)), lower(%s)) > 0""")
         params.append(q.strip())
     if measured_from:

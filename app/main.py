@@ -1,19 +1,22 @@
 ﻿import asyncio
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from fastapi import Query
 from fastapi.responses import FileResponse
 import json
+import logging
 import os
 import re
 import shutil
 from contextlib import asynccontextmanager, closing
 from datetime import date, datetime
 from pathlib import Path
+from io import BytesIO
 
 import psycopg2
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 
+from app.mat_header import mat_header
 from app.database import (
     get_db_connection, search_tests, find_test,
     get_or_create_cell,
@@ -86,6 +89,51 @@ def validate_nested_test(device, test):
                     raise HTTPException(400, f"{path} requires a numeric value")
             if "value" not in item or not isinstance(item.get("unit", ""), str):
                 raise HTTPException(400, f"{path} requires a value and optional text unit")
+
+
+@app.post("/upload-mat")
+def upload_mat_files(
+    data_file: Annotated[list[UploadFile], File()],
+    location: Annotated[str, Form()] = "",
+    operator: Annotated[str, Form()] = "",
+    procedure_name: Annotated[
+        Literal["", "Single Scan", "OCV Scan", "Alternating Scan", "In Operando Scan"], Form()
+    ] = "",
+    description: Annotated[str, Form()] = "",
+    project: Annotated[str, Form()] = "",
+    comment: Annotated[str, Form()] = "",
+):
+    """Repeat data_file to upload a batch. Optional fields fill missing test details."""
+    defaults = {
+        "location": location, "operator": operator, "procedure_name": procedure_name,
+        "description": description, "project": project, "comment": comment,
+    }
+    if len(data_file) == 1:
+        return upload_mat(data_file[0], defaults)
+
+    results = []
+    for upload in data_file:
+        try:
+            result = upload_mat(upload, defaults)
+        except HTTPException as exc:
+            result = {"status": "error", "detail": exc.detail}
+        except (OSError, psycopg2.Error):
+            logging.exception("Failed to store a MAT file in a batch")
+            result = {"status": "error", "detail": "Unable to save this test. Check server logs."}
+        results.append({"filename": original_name(upload, "unnamed"), **result})
+    return {"results": results}
+
+
+def upload_mat(data_file: UploadFile, defaults=None):
+    filename = original_name(data_file, "")
+    try:
+        header = mat_header(filename, data_file.file, defaults)
+        content = json.dumps(header, indent=2, allow_nan=False).encode("utf-8")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    with BytesIO(content) as stream:
+        metadata = UploadFile(stream, filename=filename[:-4] + ".json")
+        return upload_file_pair(metadata, data_file)
 
 
 @app.post("/upload-pair")

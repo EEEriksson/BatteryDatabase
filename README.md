@@ -14,17 +14,57 @@ read these files. Keep this instance on a trusted network.
 The API runs the SQL migrations on startup. Each new file_pairs row links to one
 test_headers row containing the parsed JSON and both original filenames. Raw
 files stay on disk. Existing tests use the header on disk and stored filenames.
-Measurement contents remain unparsed.
+Paired uploads preserve the supplied header. MAT-only uploads generate one.
 
 - GET /tests supports q, limit (1–100, default 25), offset, measured_from
   (inclusive) and measured_before (exclusive). Use timestamps with UTC offsets.
 - GET /tests/{pair_id} returns the indexed fields and parsed header.
 - GET /tests/{pair_id}/files/header and /files/data under the same test return attachments.
 - POST /upload-pair returns pair_id on success.
+- POST /upload-mat accepts one or more data_file parts. A single upload returns
+  pair_id on success. A batch returns results in selection order with a filename,
+  status and either pair_id or error detail for each file.
 
 Run unit tests with `python -m unittest discover -s tests` on Python 3.11+
 with requirements installed. After upgrading, verify a legacy pair and a new pair
 through the catalog. Compare both downloads with their originals.
+
+### Upload MAT files
+
+Select **Upload test → MAT files · generate JSON** and choose one or more
+Clarity or Sense exports. Each file creates a separate test with a downloadable
+JSON header and original MAT. If a batch partly succeeds, retry only the
+files listed as failed.
+
+The optional fields `location`, `operator`, `procedure_name`, `description`,
+`project` and `comment` fill missing values in each header's `test` object.
+The filename and MAT values take priority over the shared form entries.
+Choose Single Scan, OCV Scan, Alternating Scan or In Operando Scan, or leave
+the procedure on **From file**. Blank entries are omitted.
+
+With the SSH tunnel on port 8080, run this from the project directory
+in PowerShell. Repeat `-F "data_file=@..."` for each additional export.
+
+```powershell
+curl.exe -i http://127.0.0.1:8080/upload-mat -F "data_file=@data\SB3a_MCC_Sam33GJ3T-2-I2-Lix2_2026-09-12_17.40.48.mat" -F "location=Lab 1" -F "procedure_name=OCV Scan"
+```
+
+The reader supports MATLAB v5 through v7.2 exports. The sample maps
+`SB3a` to Clarity prototype `0.3a` (`CC` means Sense). The model-specific
+segment is omitted from the JSON filename field. The full battery label
+`Sam33GJ3T-2` identifies the cell. For Samsung 33G3 cells, the reader also
+extracts batch and serial. Other battery labels retain their original ID.
+Filename times use Europe/Stockholm. For ambiguous clock changes, use the
+paired upload with an explicit offset.
+
+`Lix` and `Lix2` select linear and logarithmic spacing. The reader takes
+separation from `n_sep` and points per decade from `nfPDec`. The `io`
+suffix selects In Operando Scan. A trailing `c` or `C` on the current
+token (e.g. `I0.2c`) selects Charge EIS. `I2` and `I2D` select Discharge
+EIS. `I2` supplies a peak current multiplier
+of 2. Average current comes from `EIS_n.I_avg`. The reader uses
+`EIS_n.U_sta` and `EIS_n.U_sto` for start and end voltages, and `f_top`
+and `ratesOut` for top and sampling frequencies.
 
 ### Nested instrument headers
 

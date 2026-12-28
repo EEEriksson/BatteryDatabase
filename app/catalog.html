@@ -77,6 +77,18 @@ pre{white-space:pre-wrap;padding:14px;background:#f6f8fb;border-radius:10px}
 .file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .file:has(:valid){border-style:solid;border-color:#95b9ac;background:#f6fcf9}
 #pair button{width:100%;margin-top:18px}
+#uploadMode,#testDefaults :is(input,textarea,select){width:100%;font:inherit;color:inherit;background:white;padding:9px 10px;border:1px solid #cbd4e2;border-radius:8px;margin-top:4px}
+#testDefaults{border:none;margin:18px 0 0;padding:0;min-width:0}
+#testDefaults legend{font-weight:600;padding:0}
+#testDefaults p{margin:4px 0 12px;font-size:13px}
+.testInputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.testInputs label{min-width:0}
+.testInputs .wide{grid-column:1/-1}
+.testInputs textarea{resize:vertical;display:block}
+#batchSummary,#error{overflow-wrap:anywhere;white-space:pre-line}
+#batchSummary:not(:empty){margin-top:12px;font-weight:600}
+#error{max-height:150px;overflow:auto}
+@media(max-width:440px){.testInputs{grid-template-columns:1fr}}
 [role=alert]{color:#a72935}
 [hidden]{display:none!important}
 @media(max-width:900px){.search{flex:1;min-width:220px}td,th{padding:12px 8px}.wave{display:none}}
@@ -127,10 +139,33 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <h2 id="title"></h2><p id="info"></p><a id="headerLink" download></a><a id="dataLink" download></a>
 <div id="fields"></div><details><summary>JSON header</summary><pre id="metadata"></pre></details></dialog>
 <dialog id="upload" aria-labelledby="uploadTitle"><div class="row"><h2 id="uploadTitle">Upload test</h2><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
-<p>Select the two files from the same battery test.</p>
+<label for="uploadMode">Upload format</label>
+<select id="uploadMode">
+<option value="pair">JSON header + measurement data</option>
+<option value="mat">MAT files · generate JSON</option>
+</select>
+<p id="uploadHint">Select the two files from the same battery test.</p>
 <form id="pair">
 <label class="file"><i data-icon="file"></i><span>JSON header<small>Choose a .json file</small></span><input type="file" name="metadata_file" required accept=".json,application/json"></label>
 <label class="file"><i data-icon="wave"></i><span>Measurement data<small>Choose a data file</small></span><input type="file" name="data_file" required></label>
+<label class="file" hidden><i data-icon="wave"></i><span>MAT measurements<small>Choose one or more .mat files</small></span><input id="matFiles" type="file" name="data_file" multiple required disabled accept=".mat"></label>
+<fieldset id="testDefaults" disabled hidden>
+<legend>Test details <small>(optional)</small></legend>
+<p>These values apply to all selected files. Each file’s contents and filename take priority.</p>
+<div class="testInputs">
+<label>Location<input name="location" placeholder="Lab 1"></label>
+<label>Operator<input name="operator" placeholder="Lars Eriksson"></label>
+<label>Procedure<select name="procedure_name">
+<option value="">From file</option>
+<option>Single Scan</option><option>OCV Scan</option>
+<option>Alternating Scan</option><option>In Operando Scan</option>
+</select></label>
+<label>Project<input name="project"></label>
+<label class="wide">Description<input name="description"></label>
+<label class="wide">Comment<textarea name="comment" rows="2"></textarea></label>
+</div>
+</fieldset>
+<div role="status" id="batchSummary"></div>
 <div role="alert" id="error"></div><button class="primary">Upload test</button></form></dialog>
 <script>
 const $ = id => document.getElementById(id)
@@ -263,7 +298,7 @@ async function loadPage(start) {
     const n=page.tests.length
     if(!n) {
       if(query.toString() || start) empty('No matching tests','Try a different search or date range.','Clear filters',()=>$('filters').reset())
-      else empty('Upload your first test','Add a JSON header and its measurement file to start building your test catalog.','Choose files',()=>$('add').click())
+      else empty('Upload your first test','Choose MAT files or a JSON header and its measurement file.','Choose files',()=>$('add').click())
     }
     $('status').textContent=n && (start || page.has_more) ? 'Tests '+(start+1)+'–'+(start+n) : n+(n===1?' test':' tests')
     $('prev').disabled=!start
@@ -300,26 +335,76 @@ start.onchange=end.onchange=()=>{
 }
 $('filters').onreset=()=>{end.min=start.max='';queueMicrotask(filter)}
 for(const button of document.querySelectorAll('.close')) button.onclick=()=>button.closest('dialog').close()
-$('add').onclick=()=>{$('error').textContent='';$('upload').showModal()}
-for(const input of $('pair').querySelectorAll('input')){
+const uploadButton=$('pair').querySelector('button')
+const fileInputs=$('pair').querySelectorAll('input[type=file]')
+function updateUploadButton(){
+  const count=$('matFiles').disabled ? 0 : $('matFiles').files.length
+  uploadButton.textContent=count>1 ? 'Upload '+count+' tests' : 'Upload test'
+}
+function clearUploadResult(){
+  $('error').textContent=''
+  $('batchSummary').textContent=''
+}
+$('add').onclick=()=>{clearUploadResult();$('upload').showModal()}
+$('uploadMode').onchange=()=>{
+  const mat=$('uploadMode').value==='mat'
+  clearUploadResult()
+  $('testDefaults').disabled=$('testDefaults').hidden=!mat
+  $('uploadHint').textContent=mat
+    ? 'Select Clarity or Sense files with their original filenames. Each file creates one test.'
+    : 'Select the two files from the same battery test.'
+  for(const input of fileInputs){
+    input.disabled=(input===$('matFiles'))!==mat
+    input.parentElement.hidden=input.disabled
+  }
+  updateUploadButton()
+}
+for(const input of fileInputs){
   const label=input.parentElement.querySelector('small'),hint=label.textContent
-  input.onchange=()=>{label.textContent=input.files[0]?.name ?? hint}
+  input.onchange=()=>{
+    clearUploadResult()
+    const files=input.files
+    label.textContent=files.length>1 ? files.length+' files selected' : files[0]?.name ?? hint
+    updateUploadButton()
+  }
   $('pair').addEventListener('reset',()=>label.textContent=hint)
 }
 $('pair').onsubmit=async e=>{
   e.preventDefault()
-  const button=e.target.querySelector('button')
-  button.disabled=true
-  button.textContent='Uploading…'
-  $('error').textContent=''
+  const mode=$('uploadMode')
+  const body=new FormData(e.target)
+  const controls=[mode,...e.target.querySelectorAll('button,fieldset,input[type=file]'),$('upload').querySelector('.close')].filter(el=>!el.disabled)
+  for(const control of controls) control.disabled=true
+  $('upload').oncancel=event=>event.preventDefault()
+  uploadButton.textContent='Uploading…'
+  clearUploadResult()
   try {
-    const result=await request('/upload-pair',{method:'POST',body:new FormData(e.target)})
+    const result=await request('/upload-'+mode.value,{method:'POST',body})
+    if(result.results){
+      const failed=result.results.filter(item=>item.status==='error')
+      const saved=result.results.length-failed.length
+      if(saved) $('filters').reset()
+      if(failed.length){
+        $('matFiles').value=''
+        $('matFiles').onchange()
+        $('error').textContent=failed.map(item=>item.filename+' — '+item.detail).join('\n')
+      }else{
+        e.target.reset()
+      }
+      $('batchSummary').textContent=saved+' of '+result.results.length+' tests uploaded.'+
+        (failed.length ? ' Select only failed files to retry.' : '')
+      return
+    }
     $('upload').close()
     e.target.reset()
     $('filters').reset()
     await show(result.pair_id)
   } catch(err) { $('error').textContent=err.message }
-  finally {button.disabled=false;button.textContent='Upload test'}
+  finally {
+    for(const control of controls) control.disabled=false
+    $('upload').oncancel=null
+    updateUploadButton()
+  }
 }
 loadPage(0)
 </script>
