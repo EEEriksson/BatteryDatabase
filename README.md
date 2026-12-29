@@ -4,12 +4,27 @@ The instrument sends a JSON header and a data file to the FastAPI service. Postg
 
 ## Browse tests
 
-After starting Compose, open [Battery tests](http://localhost:8000/). Search by
-experiment, cell, instrument, operator, project, device model, test type,
-procedure, registered username or test UUID. The date
-filters include both selected UTC days. Select an experiment to view its header
-and download either original file. Anyone with network access to the API can
-read these files. Keep this instance on a trusted network.
+Open [Cell Lab](http://localhost:8000/) after starting Compose. Select **Providers**
+to browse manufacturers, open a provider's batteries, then select a battery to
+see its history. Each row opens the recorded header and both downloads.
+Anyone with network access to this API can read these files. Keep this instance
+on a trusted network.
+
+Type a query or use **Filters → Add term**. Searches ignore case and accept
+`AND`, `OR`, parentheses and quoted phrases. `AND` has higher precedence.
+Use double quotes around a literal phrase containing an operator. Examples
+for the Tests tab include the following.
+
+```text
+provider:Samsung AND (type:Charge OR type:Discharge)
+family:NMC622 OR (batch:GJ3T AND serial:2)
+operator:"Lars Eriksson" AND saturated:false
+kind:run_end AND battery:Sam33G3-1
+```
+
+Battery, run, date, record type and saturation filters apply to the entire
+expression. Both selected UTC dates are inclusive. Unknown saturation matches
+neither boolean value. The field picker lists the options for each tab.
 
 The API runs the SQL migrations on startup. Each new file_pairs row links to one
 test_headers row containing the parsed JSON and both original filenames. Raw
@@ -18,6 +33,12 @@ Paired uploads preserve the supplied header. MAT-only uploads generate one.
 
 - GET /tests supports q, limit (1–100, default 25), offset, measured_from
   (inclusive) and measured_before (exclusive). Use timestamps with UTC offsets.
+  To scope results, use `battery_id`, `provider_id`, `run_id`,
+  `kind=measurement|run_end` or `saturated=true|false`.
+- GET /providers and /batteries accept q, limit and offset. A provider ID
+  narrows /batteries via `provider_id`. Use `unassigned=true` to find batteries
+  whose manufacturer is unknown. GET /providers/{provider_id} and
+  /batteries/{battery_id} return summaries with counts and dates.
 - GET /tests/{pair_id} returns the indexed fields and parsed header.
 - GET /tests/{pair_id}/files/header and /files/data under the same test return attachments.
 - POST /upload-pair returns pair_id on success.
@@ -32,7 +53,7 @@ through the catalog. Compare both downloads with their originals.
 ### Upload MAT files
 
 Select **Upload test → MAT files · generate JSON** and choose one or more
-Clarity or Sense exports. Each file creates a separate test with a downloadable
+Clarity or Sense exports. Each file creates a separate record with a downloadable
 JSON header and original MAT. If a batch partly succeeds, retry only the
 files listed as failed.
 
@@ -42,6 +63,13 @@ The filename and MAT values take priority over the shared form entries.
 Choose Single Scan, OCV Scan, Alternating Scan or In Operando Scan, or leave
 the procedure on **From file**. Blank entries are omitted.
 
+The optional **Battery details** section supplies a manufacturer, production
+date, age description, cycle count, battery project and customer. The matching
+form keys are `manufacturer`, `production_date`, `age_description`, `cycles`,
+`device_project` and `customer`. These fill gaps for every file in the batch.
+Leave them blank when the files describe different batteries with different
+properties.
+
 With the SSH tunnel on port 8080, run this from the project directory
 in PowerShell. Repeat `-F "data_file=@..."` for each additional export.
 
@@ -49,29 +77,66 @@ in PowerShell. Repeat `-F "data_file=@..."` for each additional export.
 curl.exe -i http://127.0.0.1:8080/upload-mat -F "data_file=@data\SB3a_MCC_Sam33GJ3T-2-I2-Lix2_2026-09-12_17.40.48.mat" -F "location=Lab 1" -F "procedure_name=OCV Scan"
 ```
 
-The reader supports MATLAB v5 through v7.2 exports. The sample maps
-`SB3a` to Clarity prototype `0.3a` (`CC` means Sense). The model-specific
-segment is omitted from the JSON filename field. The full battery label
-`Sam33GJ3T-2` identifies the cell. For Samsung 33G3 cells, the reader also
-extracts batch and serial. Other battery labels retain their original ID.
+The reader supports MATLAB v5 through v7.2 exports. `SB3a` maps to Clarity
+prototype `0.3a`, and `CC1` maps to Sense `0.1`. The middle instrument segment
+is omitted from `test.file_name`. The original MAT keeps its full name.
 Filename times use Europe/Stockholm. For ambiguous clock changes, use the
 paired upload with an explicit offset.
 
-`Lix` and `Lix2` select linear and logarithmic spacing. The reader takes
-separation from `n_sep` and points per decade from `nfPDec`. The `io`
-suffix selects In Operando Scan. A trailing `c` or `C` on the current
-token (e.g. `I0.2c`) selects Charge EIS. `I2` and `I2D` select Discharge
-EIS. `I2` supplies a peak current multiplier
-of 2. Average current comes from `EIS_n.I_avg`. The reader uses
-`EIS_n.U_sta` and `EIS_n.U_sto` for start and end voltages, and `f_top`
-and `ratesOut` for top and sampling frequencies.
+- `Sam33GJ3T-2` maps to label `Sam33G3-2`, internal serial `2`, family `33G3`
+  and batch `GJ3T`. Samsung SDI family specifications come from the example.
+  Production date, age, project and customer require actual values from the
+  export or the form.
+- `NMC622-LD17` retains its entire label. The parser treats `NMC622` as the
+  family and provisionally reads `LD17` as the internal serial. The label
+  alone does not establish a manufacturer or capacity.
+- `Lix` and `Lix2` select linear and logarithmic spacing. Separation comes
+  from `n_sep`, points per decade from `nfPDec`, and duration from `TestTime`.
+  The `io` suffix selects In Operando Scan.
+- A trailing `c` or `C` on the current token selects Charge EIS. For example,
+  `I0.2c` means charge, and `I2` and `I2D` mean discharge. Peak current in
+  amps is the filename factor multiplied by the numeric `I_gain` field.
+  The Sense sample gives `5.2546 × 0.0005 = 0.0026273 A`. If gain is missing,
+  the reader uses an explicit `I_peak` when available. With only a factor,
+  the filename retains it and the JSON omits `test_current_peak`.
+- Average current comes from `EIS_n.I_avg`. `EIS_n.sat` sets the boolean
+  `test.test_conditions.saturated`. Start and end voltages come from
+  `EIS_n.U_sta` and `EIS_n.U_sto`. The top and sampling frequencies come from
+  `f_top` and `ratesOut`.
+
+### Run endings
+
+Upload state-only MAT files with **MAT files · generate JSON**. A file with
+`U_oc` and no measurement variables closes a run. It records the final
+open-circuit voltage in `test.test_conditions.end_voltage`. Its timestamp
+comes from the filename. The catalog stores the run flag separately and
+counts these files separately from measurements. Regular spectra can also
+contain `U_oc`.
+
+The `test_runs` view groups measurements by battery, instrument model,
+tester ID and channel. Each marker closes the interval after the preceding
+marker through its own timestamp. Its pair ID becomes the run ID. Files
+can arrive in any order. Without a closing marker the run ID stays empty.
+The sample ending for serial `1` and the Clarity measurement for serial `2`
+belong to different batteries.
 
 ### Nested instrument headers
 
-For the nested format, supply instrument.model and device.device_id. They
-map to instruments.model_name and cells.cell_name. New uploads use the first
-available title from `test.test_name`, `experiment_name`, `test.file_name`
-and `device.device_id`. The declared file name is independent of the actual
+[The example header](data/example_instrument_upload.json) illustrates
+`device.family` with its manufacturer, model, batch, production date and
+attributes. The individual battery has a `device_label`, `internal_serial`,
+`age` and `project`. The provider is `device.family.manufacturer`.
+`device.project.customer` identifies the customer for the battery project.
+`test.project` identifies the measurement project.
+
+Supply `instrument.model` and `device.device_label` for nested headers.
+Older `device.device_id`, string family and flat attributes remain readable.
+A battery is identified by its manufacturer, label and batch. On upgrade,
+existing Samsung labels containing the batch are linked to the corresponding
+canonical label. The original headers and attachments remain unchanged.
+
+Titles use the first available value from `test.test_name`, `experiment_name`,
+`test.file_name` and the device label. The declared file name is independent of the actual
 attachment name. `test.start_time` uses ISO 8601 with an offset and is stored
 in `file_pairs.measured_at`. The timezone label is preserved separately.
 Missing operator UUIDs and measurement times remain NULL. Date filters exclude
@@ -85,11 +150,11 @@ historical values. Use tester_id to distinguish instruments sharing a model.
 Location comes from `test.location` with a fallback to `instrument.location`.
 No unit conversion is performed.
 
-The local example in `data/example_instrument_upload.json` is a header.
-Upload it with the corresponding measurement file. PostgreSQL populates
-these tables in the same transaction as the header and backfills existing
-nested JSONB headers on startup.
+PostgreSQL indexes each header in the upload transaction and backfills
+existing nested JSONB headers on startup.
 
+- `battery_providers` and `batteries` give manufacturers and individual cells
+  persistent IDs. The `battery_catalog` view provides activity summaries.
 - `test_details` stores the device manufacturer, model and family, declared
   filename, timezone, channel, operator, test type, procedure, description,
   project, comment and linear/logarithmic spacing fields. Operator names
@@ -99,9 +164,16 @@ nested JSONB headers on startup.
   `signal_parameters`, with its JSON value and optional unit. The structured
   `spacing` object uses the dedicated columns in `test_details`.
 
-With the example present and PostgreSQL 16 configured, set
-`TEST_POSTGRES=1` to include the integration test. It uses a temporary
-transaction with its own schema and rolls back all writes.
+With PostgreSQL 16 configured, set `TEST_POSTGRES=1` to include integration
+tests. Each test uses its own schema and rolls back all writes. Tests using
+the private MAT samples skip when they are absent. Run the following command
+after building the API and starting the database.
+
+```sh
+docker compose run --rm --no-deps -T -e TEST_POSTGRES=1 -v "./tests:/app/tests:ro" -v "./data:/app/data:ro" api python -m unittest discover -s tests -v
+```
+
+Example SQL queries for recorded values follow.
 
 ```sql
 SELECT e.tester_id, e.device_id, a.attribute_value, a.unit

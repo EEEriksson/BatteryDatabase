@@ -2,7 +2,7 @@
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from fastapi import Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 import json
 import logging
 import os
@@ -16,9 +16,11 @@ from io import BytesIO
 import psycopg2
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 
-from app.mat_header import mat_header
+from app.mat_header import mat_export
+from app.search import SearchError
 from app.database import (
     get_db_connection, search_tests, find_test,
+    list_batteries, list_providers,
     get_or_create_cell,
     get_or_create_instrument,
     get_tests_by_instrument,
@@ -55,15 +57,51 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 
-def validate_nested_test(device, test):
+@app.exception_handler(SearchError)
+async def search_error(request, exc):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+def validate_device(device):
+    family = device.get("family", {})
+    if isinstance(family, str):  # Earlier nested headers used a family name.
+        family = {}
+    age = device.get("age", {})
+    project = device.get("project", {})
     for obj, prefix, keys in (
-        (device, "device", ("manufacturer", "model", "family")),
-        (test, "test", ("file_name", "timezone", "location", "operator", "test_type",
-                        "procedure_name", "description", "project", "comment")),
+        (device, "device", ("device_label", "internal_serial", "manufacturer", "model")),
+        (family, "device.family", ("value", "manufacturer", "model", "family", "batch")),
+        (age, "device.age", ("description", "unit")),
+        (project, "device.project", ("name", "customer")),
     ):
+        if not isinstance(obj, dict):
+            raise HTTPException(400, f"{prefix} must be an object")
         for key in keys:
             if key in obj and not isinstance(obj[key], str):
                 raise HTTPException(400, f"{prefix}.{key} must be text")
+    if "production_date" in family:
+        try:
+            date.fromisoformat(family["production_date"])
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Invalid device.family.production_date") from exc
+    if "cycles" in age and (type(age["cycles"]) is not int or age["cycles"] < 0):
+        raise HTTPException(400, "device.age.cycles must be a nonnegative integer")
+    for obj, prefix in ((device, "device"), (family, "device.family")):
+        attrs = obj.get("attributes", {})
+        if not isinstance(attrs, dict):
+            raise HTTPException(400, f"{prefix}.attributes must be an object")
+        for key, item in attrs.items():
+            if (not isinstance(item, dict) or "value" not in item
+                    or not isinstance(item.get("unit", ""), str)):
+                raise HTTPException(400, f"Invalid {prefix} attribute: {key}")
+
+
+def validate_nested_test(device, test):
+    validate_device(device)
+    for key in ("file_name", "timezone", "location", "operator", "test_type",
+                "procedure_name", "description", "project", "comment"):
+        if key in test and not isinstance(test[key], str):
+            raise HTTPException(400, f"test.{key} must be text")
     channel = test.get("channel_number", 0)
     if type(channel) is not int or not -(2**31) <= channel < 2**31:
         raise HTTPException(400, "test.channel_number must be a 32-bit integer")
@@ -74,6 +112,10 @@ def validate_nested_test(device, test):
             raise HTTPException(400, f"test.{section} must be an object")
         for key, item in items.items():
             path = f"test.{section}.{key}"
+            if section == "test_conditions" and key == "saturated" and not isinstance(item, dict):
+                if type(item) is not bool and item not in ("true", "false", "true|false"):
+                    raise HTTPException(400, f"{path} must be true or false")
+                continue
             if not isinstance(item, dict):
                 raise HTTPException(400, f"{path} must be an object")
             if section == "signal_parameters" and key == "spacing":
@@ -102,11 +144,20 @@ def upload_mat_files(
     description: Annotated[str, Form()] = "",
     project: Annotated[str, Form()] = "",
     comment: Annotated[str, Form()] = "",
+    manufacturer: Annotated[str, Form()] = "",
+    device_project: Annotated[str, Form()] = "",
+    customer: Annotated[str, Form()] = "",
+    production_date: Annotated[date | None, Form()] = None,
+    age_description: Annotated[str, Form()] = "",
+    cycles: Annotated[int | None, Form(ge=0)] = None,
 ):
-    """Repeat data_file to upload a batch. Optional fields fill missing test details."""
+    """Repeat data_file to upload a batch. Shared entries fill missing test and device fields."""
     defaults = {
         "location": location, "operator": operator, "procedure_name": procedure_name,
         "description": description, "project": project, "comment": comment,
+        "manufacturer": manufacturer.strip(), "device_project": device_project.strip(),
+        "customer": customer.strip(), "age_description": age_description.strip(),
+        "cycles": cycles, "production_date": production_date.isoformat() if production_date else None,
     }
     if len(data_file) == 1:
         return upload_mat(data_file[0], defaults)
@@ -127,13 +178,15 @@ def upload_mat_files(
 def upload_mat(data_file: UploadFile, defaults=None):
     filename = original_name(data_file, "")
     try:
-        header = mat_header(filename, data_file.file, defaults)
+        header, is_run_end = mat_export(filename, data_file.file, defaults)
         content = json.dumps(header, indent=2, allow_nan=False).encode("utf-8")
+    except TypeError as exc:
+        raise HTTPException(400, "Unsupported MAT value in the generated header") from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     with BytesIO(content) as stream:
         metadata = UploadFile(stream, filename=filename[:-4] + ".json")
-        return upload_file_pair(metadata, data_file)
+        return store_file_pair(metadata, data_file, is_run_end=is_run_end)
 
 
 @app.post("/upload-pair")
@@ -141,6 +194,10 @@ def upload_file_pair(
     metadata_file: UploadFile = File(...),
     data_file: UploadFile = File(...),
 ):
+    return store_file_pair(metadata_file, data_file)
+
+
+def store_file_pair(metadata_file: UploadFile, data_file: UploadFile, *, is_run_end=False):
     metadata_content = metadata_file.file.read()
     try:
         metadata = json.loads(metadata_content)
@@ -158,9 +215,9 @@ def upload_file_pair(
         if not all(isinstance(obj, dict) for obj in (instrument, device, test)):
             raise HTTPException(400, "Expected instrument, device and optional test objects")
         instrument_name = instrument.get("model")
-        cell_name = device.get("device_id")
+        cell_name = device.get("device_label", device.get("device_id"))
         for field, value in (("instrument.model", instrument_name),
-                             ("device.device_id", cell_name)):
+                             ("device.device_label or device.device_id", cell_name)):
             if not isinstance(value, str) or not value.strip():
                 raise HTTPException(400, f"Missing or invalid {field}")
         for key in ("tester_id", "serial_number", "location", "firmware_version"):
@@ -171,13 +228,6 @@ def upload_file_pair(
                 date.fromisoformat(instrument["last_calibration_date"])
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, "Invalid last_calibration_date") from exc
-        attrs = device.get("attributes", {})
-        if not isinstance(attrs, dict):
-            raise HTTPException(400, "Expected a device.attributes object")
-        for key, item in attrs.items():
-            if (not isinstance(item, dict) or "value" not in item
-                    or not isinstance(item.get("unit", ""), str)):
-                raise HTTPException(400, f"Invalid device attribute: {key}")
         validate_nested_test(device, test)
         experiment_name = test.get("test_name", metadata.get("experiment_name", test.get("file_name") or cell_name))
         if not isinstance(experiment_name, str) or not experiment_name.strip():
@@ -254,6 +304,7 @@ def upload_file_pair(
             header_json=header_json,
             header_filename=original_name(metadata_file, "header.json"),
             data_filename=original_name(data_file, "data.bin"),
+            is_run_end=is_run_end,
         )
     except Exception as exc:
         for path in created_paths:
@@ -319,16 +370,57 @@ def catalog():
     return FileResponse(Path(__file__).with_name("catalog.html"))
 
 
+SearchQuery = Annotated[str, Query(max_length=1000)]
+PageLimit = Annotated[int, Query(ge=1, le=100)]
+PageOffset = Annotated[int, Query(ge=0)]
+
+
+@app.get("/providers")
+def providers(q: SearchQuery = "", limit: PageLimit = 25, offset: PageOffset = 0):
+    rows = list_providers(q, limit + 1, offset)
+    return {"providers": rows[:limit], "has_more": len(rows) > limit}
+
+
+@app.get("/providers/{provider_id}")
+def provider_detail(provider_id: UUID):
+    rows = list_providers("", 1, 0, provider_id=provider_id)
+    if not rows:
+        raise HTTPException(404, "Provider not found")
+    return rows[0]
+
+
+@app.get("/batteries")
+def batteries(q: SearchQuery = "", provider_id: UUID | None = None, unassigned: bool = False,
+              limit: PageLimit = 25, offset: PageOffset = 0):
+    rows = list_batteries(q, limit + 1, offset, provider_id=provider_id, unassigned=unassigned)
+    return {"batteries": rows[:limit], "has_more": len(rows) > limit}
+
+
+@app.get("/batteries/{battery_id}")
+def battery_detail(battery_id: UUID):
+    rows = list_batteries("", 1, 0, battery_id=battery_id)
+    if not rows:
+        raise HTTPException(404, "Battery not found")
+    return rows[0]
+
+
 @app.get("/tests")
 def list_tests(
-    q: str = Query("", max_length=200),
+    q: SearchQuery = "",
     measured_from: datetime | None = None,
     measured_before: datetime | None = None,
-    limit: int = Query(25, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    limit: PageLimit = 25,
+    offset: PageOffset = 0,
+    battery_id: UUID | None = None,
+    provider_id: UUID | None = None,
+    run_id: UUID | None = None,
+    kind: Literal["measurement", "run_end"] | None = None,
+    saturated: bool | None = None,
 ):
     validate_measurement_range(measured_from, measured_before)
-    rows = search_tests(q, measured_from, measured_before, limit + 1, offset)
+    rows = search_tests(q, measured_from, measured_before, limit + 1, offset,
+                        battery_id=battery_id, provider_id=provider_id, run_id=run_id,
+                        kind=kind, saturated=saturated)
     return {"tests": rows[:limit], "has_more": len(rows) > limit}
 
 

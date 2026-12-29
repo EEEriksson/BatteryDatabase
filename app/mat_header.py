@@ -13,7 +13,10 @@ MODELS = {"SB": "Clarity", "CC": "Sense"}
 LOCAL_ZONE = ZoneInfo("Europe/Stockholm")
 TEST_FIELDS = ("location", "operator", "procedure_name", "description", "project", "comment")
 MEASUREMENT_VARIABLES = ("EIS_n", "n_sep", "nfPDec", "ratesOut", "f_top")
-MAT_VARIABLES = (*MEASUREMENT_VARIABLES, "test", "infoStr", *TEST_FIELDS)
+MAT_VARIABLES = (
+    *MEASUREMENT_VARIABLES, "test", "infoStr", *TEST_FIELDS,
+    "device", "U_oc", "I_gain", "I_peak", "sat",
+)
 EXPORT_NAME = re.compile(
     r"(?P<instrument>(?P<code>SB|CC)(?P<serial>[0-9]+[a-z]*))_[^_]+_"
     r"(?P<scan>(?P<battery>.+)-I(?P<current>[0-9]+(?:\.[0-9]+)?)"
@@ -28,19 +31,72 @@ def prototype_serial(serial):
     return f"0.{serial}"
 
 
-def device_fields(identifier):
-    # Keep the full label as the cell key even for unfamiliar naming conventions.
-    device = {"device_id": identifier}
+def device_fields(identifier, values, defaults):
+    """Keep the per-cell label separate from the manufacturer's batch."""
+    device = {"device_label": identifier}
+    family = {"attributes": {}}
     label, _, serial = identifier.rpartition("-")
     if label and serial.isdigit():
-        device["serial_number"] = serial
+        device["internal_serial"] = serial
     else:
         label = identifier
     samsung = re.fullmatch(r"Sam33([A-Za-z0-9]*)", label, re.IGNORECASE)
+    nmc = re.fullmatch(r"(NMC\d+)-([A-Za-z0-9]+)", identifier, re.IGNORECASE)
     if samsung:
-        device.update(manufacturer="Samsung SDI", family="33G3")
-        if samsung[1]:
-            device["batch"] = samsung[1]
+        # Family specifications supplied in data/example_instrument_upload.json.
+        family.update(value="33G3", family="33G3", manufacturer="Samsung SDI", model="INR18650")
+        family["attributes"] = {
+            "Device Form Factor": {"value": "18650"},
+            "Device Chemistry Common Name": {"value": "NMC"},
+            "Nominal Capacity": {"value": 3.3, "unit": "Ah"},
+            "Cell Mass": {"value": 46.5, "unit": "g"},
+            "Nominal cell voltage": {"value": 3.6, "unit": "V"},
+            "Max cell voltage": {"value": 4.2, "unit": "V"},
+            "Lower Voltage Limit": {"value": 2.5, "unit": "V"},
+        }
+        if samsung[1] and samsung[1].upper() != "G3":
+            family["batch"] = samsung[1]
+        if "internal_serial" in device:
+            device["device_label"] = f"Sam33G3-{serial}"
+    elif nmc:
+        family.update(value=nmc[1].upper(), family=nmc[1].upper())
+        family["attributes"]["Device Chemistry Common Name"] = {"value": "NMC"}
+        device["internal_serial"] = nmc[2]
+
+    source = values.get("device", {})
+    if not isinstance(source, dict):
+        source = {}
+    supplied = source.get("family", {})
+    if isinstance(supplied, dict):
+        for key in ("manufacturer", "model", "value", "family", "batch", "production_date"):
+            if isinstance(supplied.get(key), str) and supplied[key].strip():
+                family[key] = supplied[key].strip()
+        if isinstance(supplied.get("attributes"), dict):
+            family["attributes"].update(supplied["attributes"])
+    for key in ("manufacturer", "production_date"):
+        if defaults.get(key):
+            family.setdefault(key, defaults[key])
+    device["family"] = family
+    for key, fields in (("age", ("description", "cycles", "unit")), ("project", ("name", "customer"))):
+        obj = source.get(key)
+        if isinstance(obj, dict):
+            entry = {field: obj[field] for field in fields if field in obj}
+            if entry:
+                device[key] = entry
+    for field, section, key in (
+        ("device_project", "project", "name"), ("customer", "project", "customer"),
+        ("age_description", "age", "description"), ("cycles", "age", "cycles"),
+    ):
+        if defaults.get(field) not in (None, ""):
+            device.setdefault(section, {}).setdefault(key, defaults[field])
+    age = device.get("age", {})
+    if "cycles" in age:
+        # MATLAB often encodes a whole number as a double.
+        cycles = number(age, "cycles")
+        if cycles is None or cycles < 0 or not cycles.is_integer():
+            raise ValueError("Expected a nonnegative whole number of cycles")
+        age["cycles"] = int(cycles)
+        age.setdefault("unit", "cycles")
     return device
 
 
@@ -65,7 +121,7 @@ def read_export(stream):
         raise ValueError("Unable to read MAT file. Use a valid MATLAB v5–v7.2 export.") from exc
     finally:
         stream.seek(0)
-    if not any(key in values for key in MEASUREMENT_VARIABLES):
+    if "U_oc" not in values and not any(key in values for key in MEASUREMENT_VARIABLES):
         raise ValueError("No recognized instrument variables in the MAT file")
     return values
 
@@ -79,32 +135,39 @@ def number(values, key):
     return float(value)
 
 
-def test_details(values, eis, defaults):
-    """Prefer explicit MAT fields, then labelled infoStr lines, then user defaults."""
-    details = {}
-    for source in (values.get("test"), eis.get("test"), eis, values):
-        if isinstance(source, dict):
-            for key in TEST_FIELDS:
-                value = source.get(key)
-                if isinstance(value, str) and value.strip():
-                    details.setdefault(key, value.strip())
+def info_fields(values, eis):
+    fields = {}
     for source in (eis, values):
         info = source.get("infoStr")
         lines = info.splitlines() if isinstance(info, str) else getattr(info, "flat", ())
         for line in lines:
             if isinstance(line, str):
                 label, _, value = line.partition(":")
-                key = label.strip().lower().replace(" ", "_")
-                if key in TEST_FIELDS and value.strip():
+                if value.strip():
+                    fields.setdefault(label.strip().lower().replace(" ", "_"), value.strip())
+    return fields
+
+
+def test_details(values, eis, info, defaults):
+    """Prefer explicit MAT fields, then labelled infoStr lines, then user defaults."""
+    details = {}
+    for source in (values.get("test"), eis.get("test"), eis, values, info, defaults):
+        if isinstance(source, dict):
+            for key in TEST_FIELDS:
+                value = source.get(key)
+                if isinstance(value, str) and value.strip():
                     details.setdefault(key, value.strip())
-    for key in TEST_FIELDS:
-        value = defaults.get(key)
-        if value and value.strip():
-            details.setdefault(key, value.strip())
     return details
 
 
 def mat_header(filename, stream, defaults=None):
+    """Return only the JSON fields defined by the instrument header."""
+    header, _ = mat_export(filename, stream, defaults)
+    return header
+
+
+def mat_export(filename, stream, defaults=None):
+    """Return the header and a catalog-only flag for a final-state file."""
     match = EXPORT_NAME.fullmatch(filename)
     if not match:
         raise ValueError("Expected a Clarity or Sense filename like SB3a_MCC_Sam33GJ3T-2-I2-Lix2_2026-09-12_17.40.48.mat")
@@ -113,6 +176,31 @@ def mat_header(filename, stream, defaults=None):
     eis = values.get("EIS_n", {})
     if not isinstance(eis, dict):
         raise ValueError("Expected a single EIS_n measurement per MAT file")
+    defaults = defaults or {}
+    info = info_fields(values, eis)
+    # Omit the model-specific segment here. The attachment keeps its original name.
+    test = {
+        **test_details(values, eis, info, defaults),
+        "file_name": f"{match['instrument']}_{match['scan']}_{match['timestamp']}.mat",
+        "start_time": start,
+        "timezone": LOCAL_ZONE.key,
+    }
+    if match["operando"]:
+        test["procedure_name"] = "In Operando Scan"
+    header = {
+        "schema_version": "1.0",
+        "instrument": {
+            "tester_id": match["instrument"],
+            "model": MODELS[match["code"].upper()],
+            "serial_number": prototype_serial(match["serial"]),
+        },
+        "device": device_fields(match["battery"], values, defaults),
+        "test": test,
+    }
+    # Ordinary spectra also contain U_oc. Only a state-only export closes a run.
+    if not any(key in values for key in MEASUREMENT_VARIABLES):
+        test["test_conditions"] = {"end_voltage": {"value": number(values, "U_oc"), "unit": "V"}}
+        return header, True
 
     spacing = {"type": "log" if match["log"] else "lin"}
     if (separation := number(values, "n_sep")) is not None:
@@ -132,28 +220,27 @@ def mat_header(filename, stream, defaults=None):
         value = number(source, key)
         if value is not None:
             target[name] = {"value": value, "unit": unit}
-    parameters["peak_current_multiplier"] = {"value": float(match["current"])}
+    if "sat" in eis or "sat" in values:
+        sat = eis.get("sat", values.get("sat"))
+        if isinstance(sat, str):
+            sat = {"true": 1, "false": 0}.get(sat.strip().lower())
+        if not isinstance(sat, Real) or sat not in (0, 1):
+            raise ValueError("Expected a binary saturation flag in the MAT file")
+        conditions["saturated"] = bool(sat)
+    if "testtime" in info:
+        duration = float(info["testtime"])
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError("Invalid TestTime in the MAT file")
+        parameters["duration"] = {"value": duration, "unit": "s"}
+    gain = number(values if "I_gain" in values else eis, "I_gain")
+    if gain is not None:
+        parameters["test_current_peak"] = {"value": float(match["current"]) * gain, "unit": "A"}
+    elif (peak := number(eis if "I_peak" in eis else values, "I_peak")) is not None:
+        parameters["test_current_peak"] = {"value": peak, "unit": "A"}
+    # Without a gain or explicit peak, the multiplier stays in test.file_name.
 
-    # Omit the model-specific segment here. The attachment keeps its original name.
-    test = {
-        **test_details(values, eis, defaults or {}),
-        "file_name": f"{match['instrument']}_{match['scan']}_{match['timestamp']}.mat",
-        "test_type": "Charge EIS" if match["direction"].upper() == "C" else "Discharge EIS",
-        "start_time": start,
-        "timezone": LOCAL_ZONE.key,
-        "signal_parameters": parameters,
-    }
+    test["test_type"] = "Charge EIS" if match["direction"].upper() == "C" else "Discharge EIS"
+    test["signal_parameters"] = parameters
     if conditions:
         test["test_conditions"] = conditions
-    if match["operando"]:
-        test["procedure_name"] = "In Operando Scan"
-    return {
-        "schema_version": "1.0",
-        "instrument": {
-            "tester_id": match["instrument"],
-            "model": MODELS[match["code"].upper()],
-            "serial_number": prototype_serial(match["serial"]),
-        },
-        "device": device_fields(match["battery"]),
-        "test": test,
-    }
+    return header, False

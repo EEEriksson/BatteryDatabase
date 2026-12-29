@@ -1,0 +1,121 @@
+{
+  "schema_version": "1.0",
+  "instrument": {
+    "tester_id": "RechargeOfTheBatt-3a",
+    "model": "Sense|Clarity|Vision",
+    "serial_number": "a1|4",
+    "firmware_version": "0.1.0",
+    "last_calibration_date": "2026-06-01"
+  },
+  "device": {
+    "family": {
+      "value": "33G3",
+      "manufacturer": "Samsung SDI",
+      "model": "INR18650",
+      "family": "33G3",
+      "batch": "GJ3T",
+      "production_date": "2026-01-01",
+      "attributes": {
+        "Device Form Factor": {
+          "value": "18650"
+        },
+        "Device Chemistry Common Name": {
+          "value": "NMC"
+        },
+        "Nominal Capacity": {
+          "value": 3.3,
+          "unit": "Ah"
+        },
+        "Cell Mass": {
+          "value": 46.5,
+          "unit": "g"
+        },
+        "Nominal cell voltage": {
+          "value": 3.6,
+          "unit": "V"
+        },
+        "Max cell voltage": {
+          "value": 4.2,
+          "unit": "V"
+        },
+        "Lower Voltage Limit": {
+          "value": 2.5,
+          "unit": "V"
+        }
+      }
+    },
+    "device_label": "Sam33G3-1",
+    "internal_serial": "1",
+    "age": {
+      "description": "New from box|Calendar aged|Cycle aged",
+      "cycles": 0,
+      "unit": "cycles"
+    },
+    "project": {
+      "name": "B",
+      "customer": "Battery Research Lab"
+    }
+  },
+  "test": {
+    "file_name": "2026-11-08_2_CompositeEIS.csv",
+    "start_time": "2026-11-08T09:15:30Z",
+    "timezone": "Europe/Stockholm",
+    "channel_number": 2,
+    "location": "Lab 1",
+    "operator": "Lars Eriksson",
+    "test_type": "Charge EIS|Discharge EIS",
+    "procedure_name": "Single Scan|OCV Scan|Alternating Scan|In Operando Scan",
+    "description": "First Test of this Cell",
+    "project": "Cell Variations in a Batch",
+    "comment": "Test for evaluating noise levels in EIS measurements",
+    "test_conditions": {
+      "start_temperature": {
+        "value": 25,
+        "unit": "C"
+      },
+      "end_temperature": {
+        "value": 25,
+        "unit": "C"
+      },
+      "start_voltage": {
+        "value": 3.65,
+        "unit": "V"
+      },
+      "end_voltage": {
+        "value": 3.65,
+        "unit": "V"
+      },
+      "saturated": "true|false"
+    },
+    "signal_parameters": {
+      "test_current_avg": {
+        "value": 1,
+        "unit": "A"
+      },
+      "test_current_peak": {
+        "value": 0.98,
+        "unit": "A"
+      },
+      "duration": {
+        "value": 62.4,
+        "unit": "s"
+      },
+      "top_frequency": {
+        "value": 10000,
+        "unit": "Hz"
+      },
+      "sampling_frequency": {
+        "value": 200000,
+        "unit": "Hz"
+      },
+      "spacing": {
+        "type": "lin|log",
+        "lin_separation": 10,
+        "log_separation": {
+          "value": 200,
+          "unit": "per_decade|percent|factor"
+        }
+      }
+    }
+  }
+}

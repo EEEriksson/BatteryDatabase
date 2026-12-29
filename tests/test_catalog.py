@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import HTTPException, UploadFile
 
 from app import main
+from app.search import SearchError, search_condition
 
 
 class CatalogTests(unittest.TestCase):
@@ -65,13 +66,16 @@ class CatalogTests(unittest.TestCase):
     @patch.object(main, "search_tests", return_value=[{"id": 1}, {"id": 2}])
     def test_page(self, search):
         page = main.list_tests("cell", limit=1, offset=4)
-        search.assert_called_once_with("cell", None, None, 2, 4)
+        search.assert_called_once_with("cell", None, None, 2, 4, battery_id=None, provider_id=None,
+                                       run_id=None, kind=None, saturated=None)
         self.assertEqual(page, {"tests": [{"id": 1}], "has_more": True})
 
     def test_routes(self):
         paths = main.app.openapi()["paths"]
         self.assertIn("/tests/{pair_id}/files/{kind}", paths)
         self.assertIn("/tests/by-user/{username}", paths)
+        self.assertIn("/providers", paths)
+        self.assertIn("/batteries/{battery_id}", paths)
         self.assertTrue(Path(main.catalog().path).exists())
 
     @patch.object(main, "get_or_create_cell", return_value="cell")
@@ -118,6 +122,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_invalid_test_details(self):
         for test in ({"channel_number": True}, {"location": 3},
+                     {"test_conditions": {"saturated": "sometimes"}},
                      {"test_conditions": {"start_voltage": {"unit": "V"}}},
                      {"signal_parameters": {"spacing": {"type": "log", "log_separation": 5}}}):
             with self.subTest(test=test), self.assertRaises(HTTPException) as error:
@@ -134,3 +139,24 @@ class CatalogTests(unittest.TestCase):
             self.upload()
         self.assertEqual(error.exception.status_code, 400)
         self.assertFalse(self.root.exists())
+
+    def test_device_validation(self):
+        for data in ({"family": {"production_date": "2026-02-31"}},
+                     {"family": {"attributes": {"Mass": {"unit": "g"}}}},
+                     {"age": {"cycles": -1}}, {"age": {"cycles": True}},
+                     {"project": {"customer": 42}}, {"internal_serial": 7}):
+            with self.subTest(data=data), self.assertRaises(HTTPException) as error:
+                main.validate_device(data)
+            self.assertEqual(error.exception.status_code, 400)
+
+    def test_search_syntax(self):
+        fields = {"any": "test_name", "operator": "operator_name"}
+        sql, params = search_condition('operator:"Lee OR Kim" and ("A (1)" or "B ""2""")', fields)
+        self.assertEqual(params, ["Lee OR Kim", "A (1)", 'B "2"'])
+        self.assertNotIn("Lee", sql)
+        self.assertEqual(sql.count("%s"), 3)
+        for query in ("AND A", "A OR", "A OR OR B", "A (B)", "A AND (B", "(A) B",
+                      "()", "operator:", '""', '"unfinished', "unknown:x",
+                      " OR ".join(["value"] * 25), "(" * 13 + "x" + ")" * 13):
+            with self.subTest(query=query), self.assertRaises(SearchError):
+                search_condition(query, fields)

@@ -4,6 +4,8 @@ from datetime import datetime
 import psycopg2
 from dotenv import load_dotenv
 
+from app.search import search_condition
+
 load_dotenv()
 
 def get_db_connection():
@@ -28,20 +30,22 @@ def save_pair_to_db(
     header_json: str,
     header_filename: str,
     data_filename: str,
+    is_run_end: bool = False,
 ):
     conn = get_db_connection()
     cur = conn.cursor()
     
     query = """
         INSERT INTO file_pairs (
-            user_id, instrument_id, experiment_name, metadata_path, data_path, cell_id, measured_at
+            user_id, instrument_id, experiment_name, metadata_path, data_path, cell_id, measured_at, is_run_end
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING pair_id;
     """
     
     try:
-        cur.execute(query, (user_id, instrument_id, experiment_name, metadata_path, data_path, cell_id, measured_at))
+        cur.execute(query, (user_id, instrument_id, experiment_name, metadata_path, data_path,
+                            cell_id, measured_at, is_run_end))
         pair_id = cur.fetchone()[0]
         cur.execute("""
             INSERT INTO test_headers (pair_id, header, header_filename, data_filename)
@@ -145,6 +149,7 @@ def get_tests_by_instrument(model_name: str, measured_from=None, measured_before
         FROM file_pairs fp
         JOIN instruments i ON fp.instrument_id = i.instrument_id
         WHERE i.model_name = %s
+          AND NOT fp.is_run_end
           AND (%s::timestamptz IS NULL OR fp.measured_at >= %s)
           AND (%s::timestamptz IS NULL OR fp.measured_at < %s)
         ORDER BY fp.created_at DESC;
@@ -169,6 +174,7 @@ def get_tests_by_user(username: str, measured_from=None, measured_before=None):
         FROM file_pairs fp
         JOIN users u ON fp.user_id = u.user_id
         WHERE u.username = %s
+          AND NOT fp.is_run_end
           AND (%s::timestamptz IS NULL OR fp.measured_at >= %s)
           AND (%s::timestamptz IS NULL OR fp.measured_at < %s)
         ORDER BY fp.created_at DESC;
@@ -188,21 +194,36 @@ _CATALOG = """
            u.username, i.model_name AS instrument_name, c.cell_name,
            e.schema_version, e.tester_id, e.serial_number, e.location,
            e.firmware_version, e.last_calibration_date, e.device_id,
-           e.batch, e.device_serial_number,
+           e.batch, e.device_serial_number, e.device_serial_number AS internal_serial,
+           e.production_date, e.age_description,
+           e.age_cycles, e.age_unit, e.device_project, e.customer, e.saturated, e.end_voltage,
+           fp.battery_id, b.device_label, b.provider_id, p.name AS provider_name,
+           CASE WHEN fp.is_run_end THEN 'run_end' ELSE 'measurement' END AS record_kind,
+           r.run_id, r.run_ended_at,
            d.manufacturer, d.device_model, d.family, d.file_name, d.timezone,
            d.channel_number, d.operator_name, d.test_type, d.procedure_name,
            d.description, d.project, d.comment, d.spacing_type,
            d.lin_separation, d.log_separation, d.log_unit,
            e.attributes->'Device Chemistry Common Name'->>'value' AS chemistry,
-           e.attributes->'Nominal Capacity' AS capacity,
-           e.attributes->'Project Code'->>'value' AS project_code
+           e.attributes->'Nominal Capacity' AS capacity, e.device_project AS project_code
     {extra}
     FROM file_pairs fp
     LEFT JOIN users u USING (user_id)
     LEFT JOIN instruments i USING (instrument_id)
     LEFT JOIN cells c USING (cell_id)
+    LEFT JOIN batteries b USING (battery_id)
+    LEFT JOIN battery_providers p USING (provider_id)
     LEFT JOIN test_equipment e USING (pair_id)
     LEFT JOIN test_details d USING (pair_id)
+    LEFT JOIN test_runs r ON r.battery_id = fp.battery_id AND (
+        r.run_id = fp.pair_id OR (
+            NOT fp.is_run_end AND r.instrument_id = fp.instrument_id AND r.tester_id = e.tester_id
+            AND r.channel_number IS NOT DISTINCT FROM d.channel_number
+            AND fp.measured_at <= r.run_ended_at
+            AND (r.previous_end IS NULL OR fp.measured_at > r.previous_end)
+        )
+    )
+    LEFT JOIN test_headers h USING (pair_id)
 """
 
 
@@ -213,22 +234,51 @@ def _rows(sql, params):
         return [dict(zip(columns, row)) for row in cur.fetchall()]
 
 
-def search_tests(q, measured_from, measured_before, limit, offset):
+_TEST_FIELDS = {
+    "battery": "concat_ws(' ', b.device_label, c.cell_name, e.device_id)",
+    "provider": "coalesce(p.name, 'Unknown provider')", "manufacturer": "d.manufacturer",
+    "family": "d.family", "batch": "e.batch", "serial": "e.device_serial_number",
+    "model": "d.device_model", "chemistry": "e.attributes->'Device Chemistry Common Name'->>'value'",
+    "age": "e.age_description", "cycles": "e.age_cycles", "customer": "e.customer",
+    "device_project": "e.device_project", "project": "d.project",
+    "instrument": "concat_ws(' ', i.model_name, e.tester_id, e.serial_number)",
+    "tester": "e.tester_id", "operator": "d.operator_name", "location": "e.location",
+    "channel": "d.channel_number", "type": "d.test_type", "test_type": "d.test_type",
+    "procedure": "d.procedure_name", "saturated": "e.saturated",
+    "description": "d.description", "comment": "d.comment",
+    "file": "concat_ws(' ', d.file_name, h.data_filename, h.header_filename)",
+    "kind": "CASE WHEN fp.is_run_end THEN 'run_end' ELSE 'measurement' END",
+    "any": """concat_ws(' ', fp.experiment_name, c.cell_name, b.device_label, p.name,
+        h.data_filename, h.header_filename, i.model_name, u.username, fp.pair_id,
+        e.tester_id, e.serial_number, e.location, e.firmware_version, e.attributes::text,
+        e.batch, e.device_serial_number, e.age_description, e.device_project, e.customer,
+        d.manufacturer, d.device_model, d.family, d.file_name, d.operator_name,
+        d.test_type, d.procedure_name, d.description, d.project, d.comment,
+        CASE WHEN fp.is_run_end THEN 'Run end' END)""",
+}
+
+
+def search_tests(q, measured_from, measured_before, limit, offset, *,
+                 battery_id=None, provider_id=None, run_id=None, kind=None, saturated=None):
     predicates, params = [], []
     if q.strip():
-        predicates.append("""strpos(lower(concat_ws(' ', fp.experiment_name,
-            c.cell_name, i.model_name, u.username, fp.pair_id, e.tester_id,
-            e.serial_number, e.location, e.firmware_version, e.attributes::text,
-            e.batch, e.device_serial_number, d.manufacturer, d.device_model,
-            d.family, d.file_name, d.operator_name,
-            d.test_type, d.procedure_name, d.description, d.project, d.comment)), lower(%s)) > 0""")
-        params.append(q.strip())
-    if measured_from:
-        predicates.append("fp.measured_at >= %s")
-        params.append(measured_from)
-    if measured_before:
-        predicates.append("fp.measured_at < %s")
-        params.append(measured_before)
+        condition, terms = search_condition(q, _TEST_FIELDS)
+        predicates.append(condition)
+        params.extend(terms)
+    for condition, value in (
+        ("fp.measured_at >= %s", measured_from),
+        ("fp.measured_at < %s", measured_before),
+        ("fp.battery_id = %s", str(battery_id) if battery_id else None),
+        ("b.provider_id = %s", str(provider_id) if provider_id else None),
+        ("r.run_id = %s", str(run_id) if run_id else None),
+        ("e.saturated = %s", saturated),
+    ):
+        if value is not None:
+            predicates.append(condition)
+            params.append(value)
+    if kind:
+        predicates.append("fp.is_run_end = %s")
+        params.append(kind == "run_end")
     sql = _CATALOG.format(extra="")
     if predicates:
         sql += " WHERE " + " AND ".join(predicates)
@@ -238,7 +288,59 @@ def search_tests(q, measured_from, measured_before, limit, offset):
 
 def find_test(pair_id):
     sql = _CATALOG.format(extra=""", fp.metadata_path, fp.data_path, h.header,
-        h.header_filename, h.data_filename""")
-    rows = _rows(sql + " LEFT JOIN test_headers h USING (pair_id) WHERE fp.pair_id = %s",
-                 (str(pair_id),))
+        h.header_filename, h.data_filename, ending.end_voltage AS run_end_voltage""")
+    rows = _rows(sql + """
+        LEFT JOIN test_equipment ending ON ending.pair_id = r.run_id
+        WHERE fp.pair_id = %s
+    """, (str(pair_id),))
     return rows[0] if rows else None
+
+
+_BATTERY_FIELDS = {
+    "any": """concat_ws(' ', device_label, coalesce(provider_name, 'Unknown provider'),
+                        family, model, batch, internal_serial)""",
+    "battery": "device_label", "provider": "coalesce(provider_name, 'Unknown provider')",
+    "manufacturer": "provider_name",
+    "family": "family", "model": "model", "batch": "batch", "serial": "internal_serial",
+}
+
+
+def list_batteries(q, limit, offset, *, provider_id=None, unassigned=False, battery_id=None):
+    conditions, params = [], []
+    if q.strip():
+        condition, terms = search_condition(q, _BATTERY_FIELDS)
+        conditions.append(condition)
+        params.extend(terms)
+    if provider_id:
+        conditions.append("provider_id = %s")
+        params.append(str(provider_id))
+    if unassigned:
+        conditions.append("provider_id IS NULL")
+    if battery_id:
+        conditions.append("battery_id = %s")
+        params.append(str(battery_id))
+    sql = "SELECT * FROM battery_catalog"
+    if conditions:
+        sql += " WHERE " + " AND ".join(conditions)
+    sql += " ORDER BY lower(device_label), batch, battery_id LIMIT %s OFFSET %s"
+    return _rows(sql, params + [limit, offset])
+
+
+def list_providers(q, limit, offset, *, provider_id=None):
+    sql = """
+        SELECT provider_id, provider_name, count(*) AS battery_count,
+               sum(measurement_count) AS measurement_count, sum(run_end_count) AS run_end_count,
+               array_agg(DISTINCT family ORDER BY family) FILTER (WHERE family IS NOT NULL) AS families,
+               max(last_seen) AS last_seen
+        FROM battery_catalog
+    """
+    params = []
+    if provider_id:
+        sql += " WHERE provider_id = %s"
+        params.append(str(provider_id))
+    elif q.strip():
+        name = "coalesce(provider_name, 'Unknown provider')"
+        condition, params = search_condition(q, {"any": name, "provider": name})
+        sql += " WHERE " + condition
+    sql += " GROUP BY provider_id, provider_name ORDER BY lower(provider_name), provider_id LIMIT %s OFFSET %s"
+    return _rows(sql, params + [limit, offset])

@@ -20,6 +20,7 @@ CREATE OR REPLACE FUNCTION index_test_details(id uuid, doc jsonb)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
     d jsonb := doc->'device';
+    f jsonb := d->'family';
     t jsonb := doc->'test';
     spacing jsonb := t#>'{signal_parameters,spacing}';
 BEGIN
@@ -28,7 +29,10 @@ BEGIN
         channel_number, operator_name, test_type, procedure_name, description,
         project, comment, spacing_type, lin_separation, log_separation, log_unit
     ) VALUES (
-        id, d->>'manufacturer', d->>'model', d->>'family', t->>'file_name', t->>'timezone',
+        id, COALESCE(f->>'manufacturer', d->>'manufacturer'), COALESCE(f->>'model', d->>'model'),
+        CASE WHEN jsonb_typeof(f) = 'object' THEN COALESCE(f->>'family', f->>'value')
+             ELSE d->>'family' END,
+        t->>'file_name', t->>'timezone',
         CASE WHEN pg_input_is_valid(t->>'channel_number', 'integer')
              THEN (t->>'channel_number')::integer END,
         t->>'operator', t->>'test_type', t->>'procedure_name', t->>'description',
@@ -41,12 +45,13 @@ BEGIN
     );
 
     INSERT INTO test_parameters (pair_id, section, name, value, unit)
-    SELECT id, s.section, p.key, p.value->'value', p.value->>'unit'
+    SELECT id, s.section, p.key, COALESCE(p.value->'value', p.value), p.value->>'unit'
     FROM (VALUES ('test_conditions'), ('signal_parameters')) s(section)
     CROSS JOIN LATERAL jsonb_each(
         CASE WHEN jsonb_typeof(t->s.section) = 'object' THEN t->s.section ELSE '{}'::jsonb END
     ) p
-    WHERE p.value->'value' IS NOT NULL;
+    WHERE p.value->'value' IS NOT NULL
+       OR (s.section = 'test_conditions' AND p.key = 'saturated');
 END;
 $$;
 

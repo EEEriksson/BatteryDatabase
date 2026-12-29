@@ -14,10 +14,11 @@ nav,.row,.tools,button,a,.brand,footer,.search,label.file{display:flex;align-ite
 nav{height:70px;gap:36px}
 .brand{font-size:19px;letter-spacing:-.6px;font-weight:700}
 .brand svg{height:34px;width:34px}
-.active{display:flex;height:100%;align-items:center;border-bottom:3px solid var(--blue);padding:3px 6px 0;color:var(--blue);font-weight:600}
-nav a{margin-left:auto;color:var(--sub)}
+nav a{height:100%;color:var(--sub);border-bottom:3px solid transparent;padding-top:3px}
+nav a:last-child{margin-left:auto}
+nav a:hover,nav a[aria-current=page]{color:var(--blue);border-color:var(--blue)}
 svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
-button,input,a{font:inherit;color:inherit}
+button,input,a,select{font:inherit;color:inherit}
 button,a{cursor:pointer;text-decoration:none;font-weight:600;justify-content:center}
 button{border:1px solid var(--line);border-radius:8px;padding:0 14px;min-height:40px;background:white}
 button:hover,a:hover,.file:hover{color:var(--blue);background:#f6f8ff}
@@ -33,12 +34,29 @@ h3{font-size:17px}p,footer,small{color:var(--sub)}
 article,dialog{background:white;border:1px solid var(--line);border-radius:15px;box-shadow:0 3px 10px #142d5105;overflow:hidden}
 .tools{padding:18px 20px;flex-wrap:wrap}
 .search,input[type=date]{padding:0 12px;height:41px;border-radius:8px;border:1px solid #d6deea}
-.search{width:min(480px,100%);margin-right:auto;color:var(--sub)}
+.search{flex:1;min-width:180px;color:var(--sub)}
 .search input{border:none;outline:none;width:100%;color:var(--ink);min-width:0}
 ::placeholder{color:#748196}
 .icon{padding:0;width:40px;color:var(--sub)}
-#dates{border-top:1px solid var(--line);background:#fbfcff}
-#dates label{display:flex;align-items:center;gap:8px}
+#advanced{border-top:1px solid var(--line);background:#fbfcff;padding:16px 20px}
+#advanced label{font-size:13px;font-weight:600;color:var(--sub)}
+#advanced :is(select,input){display:block;width:100%;height:40px;padding:0 10px;border:1px solid #d6deea;border-radius:8px;background:white;color:var(--ink);font:400 14px "Segoe UI",system-ui,sans-serif;margin-top:4px}
+.criteria{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.criteria label{flex:1;min-width:145px}
+.criteria .logic{flex:0 0 94px;min-width:0}
+.criteria .term{flex:3;min-width:200px}
+#advanced p{font-size:13px;margin:9px 0 0}
+#dates{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+#crumbs,#links{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--sub)}
+#crumbs{margin:24px 0 -18px}
+#crumbs a,.entityLink{color:var(--blue);display:inline;text-decoration:none}
+#crumbs a:hover,.entityLink:hover{text-decoration:underline}
+#links{margin:8px 0 18px}
+#detail #links a{margin:0;padding:6px 10px;font-size:13px;color:var(--blue);background:#f7f9ff}
+#detail #links:empty,#crumbs:empty{display:none}
+#searchError{padding:0 20px 14px}
+#advanced + #searchError:not(:empty){padding-top:12px}
+#searchError:empty{display:none}
 [aria-expanded=true]{background:var(--pale);color:var(--blue)}
 table{border-collapse:collapse;width:100%;text-align:left}
 th,td{border-top:1px solid #e6eaf0;padding:16px 14px}
@@ -51,6 +69,15 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f8faff}
 td button{border:0;padding:0;background:none;text-align:left;justify-content:start;min-height:32px;overflow-wrap:anywhere;max-width:100%}
 .wave,.tag{background:var(--pale);color:var(--blue);border-radius:8px;padding:8px;display:inline-flex}
 .tag{padding:3px 9px;border-radius:6px;color:#186d63;background:#e6f7f1;font-size:12px;font-weight:600}
+.tag.end{background:#fff1d9;color:#875314}
+.tag.sat{background:#fce5e5;color:#983434}
+td .tag+small{margin-top:5px}
+td button>span:last-child{min-width:0}
+.directoryName{color:var(--ink);font-weight:600;justify-content:flex-start}
+.directoryName:hover{color:var(--blue)}
+#batteryDefaults{margin:12px 0}
+#batteryDefaults summary{color:var(--blue)}
+#batteryDefaults .testInputs{margin-top:10px}
 td:last-child{width:40px;color:#73829a}
 #empty{text-align:center;padding:32px 18px 38px;border-top:1px solid var(--line)}
 #empty svg{width:180px;height:126px;margin-bottom:12px}
@@ -77,7 +104,7 @@ pre{white-space:pre-wrap;padding:14px;background:#f6f8fb;border-radius:10px}
 .file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .file:has(:valid){border-style:solid;border-color:#95b9ac;background:#f6fcf9}
 #pair button{width:100%;margin-top:18px}
-#uploadMode,#testDefaults :is(input,textarea,select){width:100%;font:inherit;color:inherit;background:white;padding:9px 10px;border:1px solid #cbd4e2;border-radius:8px;margin-top:4px}
+#uploadMode,.testInputs :is(input,textarea,select){width:100%;font:inherit;color:inherit;background:white;padding:9px 10px;border:1px solid #cbd4e2;border-radius:8px;margin-top:4px}
 #testDefaults{border:none;margin:18px 0 0;padding:0;min-width:0}
 #testDefaults legend{font-weight:600;padding:0}
 #testDefaults p{margin:4px 0 12px;font-size:13px}
@@ -93,7 +120,11 @@ pre{white-space:pre-wrap;padding:14px;background:#f6f8fb;border-radius:10px}
 [hidden]{display:none!important}
 @media(max-width:900px){.search{flex:1;min-width:220px}td,th{padding:12px 8px}.wave{display:none}}
 @media(max-width:740px){
-nav{height:60px;gap:14px}.active{display:none}
+nav{height:60px;gap:16px;font-size:13px}.brand{font-size:0;gap:0}.brand svg{width:30px}
+nav a:last-child{font-size:0;gap:0}
+#advanced{padding:14px}
+.criteria .term{flex-basis:100%}
+#crumbs{margin:18px 0 -10px}
 .heading{margin:24px 0 18px}h1{font-size:24px}.heading p{display:none}.primary{padding:0 11px}
 .tools{padding:12px}.search{flex-basis:100%}.icon{margin-left:auto}
 #dates label{justify-content:space-between;width:100%}
@@ -106,22 +137,41 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 </style>
 <header><nav>
 <div class="brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="9" stroke="none" fill="#3954d6"/><path stroke="white" d="M7 17h5l3-8 4 16 3-8h5"/></svg>Cell Lab</div>
-<span class="active">Test catalog</span>
-<a href="/docs" target="_blank" rel="noopener">API docs <i data-icon="external"></i></a>
+<a href="#tests" id="nav-tests" aria-current="page">Tests</a>
+<a href="#batteries" id="nav-batteries">Batteries</a>
+<a href="#providers" id="nav-providers">Providers</a>
+<a href="/docs" target="_blank" rel="noopener" aria-label="API docs">API docs <i data-icon="external"></i></a>
 </nav></header>
 <main>
-<div class="row heading"><div><h1>Battery tests</h1><p>Browse test records, inspect cell properties and download files.</p></div>
+<div id="crumbs"></div>
+<div class="row heading"><div><h1 id="pageTitle">Battery tests</h1><p id="subtitle"></p></div>
 <button class="primary" id="add"><i data-icon="plus"></i>Upload test</button></div>
 <article>
 <form id="filters">
 <div class="tools">
-<label class="search"><i data-icon="search"></i><input aria-label="Search tests" name="q" type="search" maxlength="200" placeholder="Search tests, cells, instruments or projects"></label>
-<button id="toggle" type="button" aria-expanded="false" aria-controls="dates"><i data-icon="calendar"></i><span>Date range</span></button>
-<button class="icon" aria-label="Refresh tests" title="Refresh tests"><i data-icon="refresh"></i></button>
+<label class="search"><i data-icon="search"></i><input aria-label="Search records" name="q" type="search" maxlength="1000" placeholder="Search tests, batteries or projects"></label>
+<button id="toggle" type="button" aria-expanded="false" aria-controls="advanced"><i data-icon="filter"></i><span>Filters</span></button>
+<button class="icon" aria-label="Refresh" title="Refresh"><i data-icon="refresh"></i></button>
 </div>
-<div class="tools" id="dates" hidden><label>From (UTC)<input type="date" name="start"></label><label>Through (UTC)<input type="date" name="end"></label><button type="reset">Clear all filters</button></div>
+<div id="advanced" hidden>
+  <div class="criteria">
+    <label class="logic">Combine<select id="logic"><option>AND</option><option>OR</option></select></label>
+    <label>Field<select id="searchField"></select></label>
+    <label class="term">Value<input id="term" placeholder="Enter a search term" maxlength="200"></label>
+    <button type="button" id="addTerm"><i data-icon="plus"></i>Add term</button>
+    <button type="reset">Clear filters</button>
+  </div>
+  <p id="searchHelp"></p>
+  <div class="criteria" id="dates">
+    <label>Record type<select name="kind"><option value="">All records</option><option value="measurement">Measurements</option><option value="run_end">Run endings</option></select></label>
+    <label>Saturation<select name="saturated"><option value="">Any</option><option value="true">Saturated</option><option value="false">Unsaturated</option></select></label>
+    <label>From (UTC)<input type="date" name="start"></label>
+    <label>Through (UTC)<input type="date" name="end"></label>
+  </div>
+</div>
+<div id="searchError" role="alert"></div>
 </form>
-<table id="list" aria-label="Battery tests"><thead><tr><th>Experiment</th><th>Cell</th><th>Instrument</th><th>Chemistry</th><th>Measured (UTC) ↓</th><th></th></tr></thead><tbody id="results"></tbody></table>
+<table id="list" aria-label="Battery tests"><thead><tr id="columns"></tr></thead><tbody id="results"></tbody></table>
 <div id="empty" hidden>
 <svg viewBox="0 0 180 126" aria-hidden="true">
 <ellipse cx="90" cy="68" rx="75" ry="51" fill="#f3f6ff" stroke="none"/>
@@ -135,8 +185,8 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <h2></h2><p></p><button></button></div>
 <footer><span id="status" role="status">Loading…</span><div class="row"><button id="prev" aria-label="Previous page"><i data-icon="back"></i>Previous</button><button id="next" aria-label="Next page">Next<i data-icon="right"></i></button></div></footer>
 </article></main>
-<dialog id="detail" aria-labelledby="title"><div class="row"><strong>Test details</strong><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
-<h2 id="title"></h2><p id="info"></p><a id="headerLink" download></a><a id="dataLink" download></a>
+<dialog id="detail" aria-labelledby="title"><div class="row"><strong id="detailKind">Test details</strong><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
+<h2 id="title"></h2><p id="info"></p><div id="links"></div><a id="headerLink" download></a><a id="dataLink" download></a>
 <div id="fields"></div><details><summary>JSON header</summary><pre id="metadata"></pre></details></dialog>
 <dialog id="upload" aria-labelledby="uploadTitle"><div class="row"><h2 id="uploadTitle">Upload test</h2><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
 <label for="uploadMode">Upload format</label>
@@ -165,6 +215,20 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <label class="wide">Comment<textarea name="comment" rows="2"></textarea></label>
 </div>
 </fieldset>
+<details id="batteryDefaults" hidden>
+<summary>Battery details</summary>
+<div class="testInputs">
+<label>Provider (manufacturer)<input name="manufacturer" disabled></label>
+<label>Production date<input type="date" name="production_date" disabled></label>
+<label>Battery age<select name="age_description" disabled>
+<option value="">From file</option><option>New from box</option>
+<option>Calendar aged</option><option>Cycle aged</option>
+</select></label>
+<label>Cycles<input type="number" min="0" step="1" name="cycles" disabled></label>
+<label>Battery project<input name="device_project" disabled></label>
+<label>Customer<input name="customer" disabled></label>
+</div>
+</details>
 <div role="status" id="batchSummary"></div>
 <div role="alert" id="error"></div><button class="primary">Upload test</button></form></dialog>
 <script>
@@ -172,7 +236,7 @@ const $ = id => document.getElementById(id)
 const paths = {
   search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
   plus:'M12 4v16M4 12h16', close:'M5 5l14 14M5 19L19 5',
-  calendar:'M3 5h18v16H3zM3 10h18M8 3v4m8-4v4',
+  filter:'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8M7 4v4m10 2v4m-8 2v4',
   external:'M14 3h7v7m0-7L10 14M9 5H4v15h15v-5',
   refresh:'M20 5v6h-6m6 0a8 8 0 1 0-1 6',
   right:'M9 5l7 7-7 7',back:'M15 5l-7 7 7 7',
@@ -214,30 +278,65 @@ function fields(title,items) {
     dl.append(el('dt',key.replaceAll('_',' ')),el('dd',value(item)))
   $('fields').append(el('h3',title),dl)
 }
+function link(text,href,className=''){
+  const node=el('a',text)
+  node.href=href
+  node.className=className
+  node.onclick=e=>{
+    e.stopPropagation()
+    if(node.hash===location.hash) $('detail').close()
+  }
+  return node
+}
+function providerPath(id){
+  return id ? '#batteries?provider_id='+id : '#batteries?unassigned=true'
+}
+function batteryPath(id){
+  return '#tests?battery_id='+id
+}
+function runPath(t){
+  return batteryPath(t.battery_id)+'&run_id='+t.run_id
+}
+function voltage(item){
+  return typeof item?.value==='number' ? item.value.toFixed(4)+' '+(item.unit ?? 'V') : value(item)
+}
 async function show(id) {
   const current=++selected
   try {
     const t=await request('/tests/'+id)
     if(current!==selected) return
+    const ending=t.record_kind==='run_end'
+    $('detailKind').textContent=ending ? 'Run end' : 'Test details'
     $('title').textContent=t.experiment_name
-    $('info').textContent=[t.cell_name,t.tester_id ?? t.instrument_name,t.measured_at && stamp(t.measured_at)+' UTC'].filter(Boolean).join(' · ')
+    $('info').textContent=[t.device_label || t.cell_name,t.tester_id ?? t.instrument_name,t.measured_at && stamp(t.measured_at)+' UTC'].filter(Boolean).join(' · ')
+    $('links').replaceChildren()
+    if(t.battery_id) $('links').append(link('Battery history',batteryPath(t.battery_id)))
+    if(t.provider_id) $('links').append(link(t.provider_name,providerPath(t.provider_id)))
+    if(t.run_id) $('links').append(link('View run',runPath(t)))
     for(const kind of ['header','data']){
-      const link=$(kind+'Link')
-      link.href='/tests/'+id+'/files/'+kind
-      const label=el('span',kind==='header'?'JSON header':'Measurement data')
+      const node=$(kind+'Link')
+      node.href='/tests/'+id+'/files/'+kind
+      const label=el('span',kind==='header'?'JSON header':ending?'Final state file':'Measurement data')
       label.append(el('small',t[kind+'_filename']))
-      link.replaceChildren(icon(kind==='header'?'file':'wave'),label,icon('download'))
+      node.replaceChildren(icon(kind==='header'?'file':'wave'),label,icon('download'))
     }
     $('fields').replaceChildren()
     const h=t.header
     const {test_conditions,signal_parameters,...test}=h?.test ?? {}
     const {spacing,...signals}=signal_parameters ?? {}
-    const {attributes,...device}=h?.device ?? {}
-    fields('Test',{test_ID:id,operator:t.username,uploaded_UTC:stamp(t.created_at),schema_version:h?.schema_version,...test})
+    const {attributes,family,age,project,...device}=h?.device ?? {}
+    const {attributes:familyAttributes,...familyData}=typeof family==='object' && family ? family : {}
+    if(typeof family==='string') device.family=family
+    if(t.run_id) fields('Final state',{run_ended_UTC:stamp(t.run_ended_at),open_circuit_voltage:t.run_end_voltage})
+    fields(ending?'Record':'Test',{test_ID:id,operator:t.username,uploaded_UTC:stamp(t.created_at),schema_version:h?.schema_version,...test})
     fields('Instrument',h?.instrument ?? {model:t.instrument_name})
-    fields('Device',device)
-    fields('Device attributes',attributes)
-    fields('Test conditions',test_conditions)
+    fields('Battery',device)
+    if(familyData.family===familyData.value) delete familyData.value
+    fields('Battery family',familyData)
+    fields('Family attributes',familyAttributes || attributes)
+    fields('Battery age',age)
+    fields('Battery project',project)
+    if(!ending) fields('Test conditions',test_conditions)
     fields('Signal parameters',signals)
     fields('Frequency spacing',spacing)
     $('metadata').textContent=h ? JSON.stringify(h,null,2) : 'Header unavailable'
@@ -246,33 +345,72 @@ async function show(id) {
     $('detail').scrollTop=0
   } catch(e) { $('status').textContent=e.message }
 }
+
+function cell(row,label,text,sub){
+  const td=row.insertCell()
+  td.dataset.label=label
+  if(text instanceof Node) td.append(text)
+  else td.textContent=text ?? '—'
+  if(sub) td.append(el('small',sub))
+  return td
+}
 function addRow(t){
   const row=$('results').insertRow()
   row.onclick=()=>show(t.pair_id)
+  const ending=t.record_kind==='run_end'
   const button=el('button'),symbol=el('span'),title=el('span',t.experiment_name)
   symbol.className='wave'
-  symbol.append(icon('wave'))
+  symbol.append(icon(ending?'file':'wave'))
   const subtitle=[t.project || t.project_code,t.operator_name || t.username].filter(Boolean)
   if(subtitle.length) title.append(el('small',subtitle.join(' · ')))
   button.append(symbol,title)
   row.insertCell().append(button)
-  function cell(label,text,sub){
-    const td=row.insertCell()
-    td.dataset.label=label
-    td.textContent=text || '—'
-    if(sub) td.append(el('small',sub))
-    return td
+  const battery=t.battery_id ? link(t.device_label,batteryPath(t.battery_id),'entityLink') : t.cell_name
+  cell(row,'Battery',battery,[t.provider_name,t.batch].filter(Boolean).join(' · '))
+  cell(row,'Instrument',t.tester_id || t.instrument_name,t.tester_id && t.instrument_name)
+  if(ending){
+    const tag=el('span','Run end')
+    tag.className='tag end'
+    cell(row,'Record',tag,'OCV '+voltage(t.end_voltage))
+  }else{
+    const type=cell(row,'Record',t.test_type || 'Measurement',t.procedure_name)
+    if(t.saturated){
+      const tag=el('span','Saturated')
+      tag.className='tag sat'
+      type.append(el('br'),tag)
+    }
   }
-  cell('Cell',t.cell_name,t.capacity && value(t.capacity))
-  cell('Instrument',t.tester_id || t.instrument_name,t.tester_id && t.instrument_name)
-  const chemistry=cell('Chemistry')
+  const chemistry=cell(row,'Chemistry',t.chemistry,t.capacity && value(t.capacity))
   if(t.chemistry){
     const tag=el('span',t.chemistry)
     tag.className='tag'
-    chemistry.replaceChildren(tag)
+    chemistry.replaceChild(tag,chemistry.firstChild)
   }
   const [day,time]=stamp(t.measured_at).split(' ')
-  cell('Measured (UTC)',day,time)
+  cell(row,'Recorded (UTC)',day,time)
+  row.insertCell().append(icon('right'))
+}
+
+function addDirectoryRow(item){
+  const row=$('results').insertRow()
+  const provider=pageName==='providers'
+  const path=provider ? providerPath(item.provider_id) : batteryPath(item.battery_id)
+  row.onclick=()=>{location.hash=path}
+  const name=link(provider ? item.provider_name || 'Unknown provider' : item.device_label,path,'directoryName')
+  if(provider){
+    cell(row,'Provider',name)
+    cell(row,'Families',item.families?.join(', '))
+    cell(row,'Batteries',item.battery_count)
+  }else{
+    cell(row,'Battery',name,item.internal_serial && 'Serial '+item.internal_serial)
+    const owner=link(item.provider_name || 'Unknown provider',providerPath(item.provider_id),'entityLink')
+    cell(row,'Provider',owner)
+    cell(row,'Family',item.family,item.model)
+    cell(row,'Batch',item.batch,item.production_date)
+  }
+  cell(row,'Measurements',item.measurement_count)
+  cell(row,'Run endings',item.run_end_count)
+  cell(row,'Last seen (UTC)',...stamp(item.last_seen).split(' '))
   row.insertCell().append(icon('right'))
 }
 function empty(title,description,action,callback){
@@ -284,62 +422,183 @@ function empty(title,description,action,callback){
   btn.textContent=action
   btn.onclick=callback
 }
-async function loadPage(start) {
-  const current=++revision
+const commonFields={any:'Any field',provider:'Provider'}
+const batteryFields={...commonFields,battery:'Battery',batch:'Batch',family:'Family',model:'Battery model',serial:'Battery serial'}
+const pages={
+  tests:{
+    title:'Battery tests',singular:'record',plural:'records',
+    placeholder:'Search tests, batteries or projects',
+    help:'Try provider:Samsung AND (instrument:Clarity OR instrument:Sense). Use double quotes for literal phrases.',
+    columns:['Experiment','Battery','Instrument','Record','Chemistry','Recorded (UTC) ↓'],
+    fields:{...batteryFields,chemistry:'Chemistry',age:'Battery age',cycles:'Cycles',device_project:'Battery project',
+      customer:'Customer',instrument:'Instrument',tester:'Tester ID',channel:'Channel',type:'Test type',
+      procedure:'Procedure',project:'Test project',operator:'Operator',location:'Location',
+      description:'Description',comment:'Comment',file:'Filename'}
+  },
+  batteries:{
+    title:'Batteries',singular:'battery',plural:'batteries',
+    placeholder:'Find a battery by label, provider, batch or family',
+    help:'Try family:33G3 AND batch:GJ3T, or search for a battery label.',
+    columns:['Battery','Provider','Family','Batch','Measurements','Run endings','Last seen (UTC)'],
+    fields:batteryFields
+  },
+  providers:{
+    title:'Providers',singular:'provider',plural:'providers',
+    placeholder:'Search providers',
+    help:'Use OR to include more than one provider name.',
+    columns:['Provider','Families','Batteries','Measurements','Run endings','Last seen (UTC)'],
+    fields:commonFields
+  }
+}
+let pageName='tests', scope=new URLSearchParams(), routeRevision=0
+const {q,start,end,kind,saturated}=$('filters').elements
+function crumb(text,href){
+  $('crumbs').append(link(text,href),icon('right'))
+}
+function countLabel(n,singular,plural){
+  return n+' '+(n===1?singular:plural)
+}
+async function route(){
+  const current=++routeRevision
+  ++selected
+  $('detail').close()
+  const [name,params]=location.hash.slice(1).split('?')
+  pageName=Object.hasOwn(pages,name) ? name : 'tests'
+  const page=pages[pageName]
+  const requested=new URLSearchParams(params)
+  scope=new URLSearchParams()
+  const allowed=pageName==='batteries'?['provider_id','unassigned']:pageName==='tests'?['battery_id','run_id']:[]
+  for(const key of allowed) if(requested.get(key)) scope.set(key,requested.get(key))
+  for(const key in pages){
+    const tab=$('nav-'+key)
+    if(key===pageName) tab.setAttribute('aria-current','page')
+    else tab.removeAttribute('aria-current')
+  }
+  $('pageTitle').textContent=page.title
+  $('subtitle').textContent=''
+  $('crumbs').replaceChildren()
+  $('columns').replaceChildren(...page.columns.map(title=>el('th',title)),el('th'))
+  $('list').setAttribute('aria-label',page.title)
+  $('results').replaceChildren()
+  $('empty').hidden=true
+  q.placeholder=page.placeholder
+  $('searchField').replaceChildren(...Object.entries(page.fields).map(([field,label])=>new Option(label,field)))
+  $('searchHelp').textContent=page.help
+  $('dates').hidden=pageName!=='tests'
+  $('advanced').hidden=true
+  $('toggle').setAttribute('aria-expanded','false')
+  $('filters').reset()
+  try{
+    if(scope.has('provider_id') || scope.has('unassigned')){
+      const provider=scope.has('provider_id') ? await request('/providers/'+encodeURIComponent(scope.get('provider_id'))) : null
+      if(current!==routeRevision) return
+      crumb('Providers','#providers')
+      $('crumbs').append(el('span','Batteries'))
+      $('pageTitle').textContent=provider?.provider_name || 'Unknown provider'
+      if(provider) $('subtitle').textContent=countLabel(provider.battery_count,'battery','batteries')+' · '+countLabel(provider.measurement_count,'measurement','measurements')
+    }
+    if(scope.has('battery_id')){
+      const battery=await request('/batteries/'+encodeURIComponent(scope.get('battery_id')))
+      if(current!==routeRevision) return
+      crumb('Providers','#providers')
+      crumb(battery.provider_name || 'Unknown provider',providerPath(battery.provider_id))
+      if(scope.has('run_id')) crumb(battery.device_label,batteryPath(battery.battery_id))
+      $('crumbs').append(el('span',scope.has('run_id')?'Run':'Battery history'))
+      $('pageTitle').textContent=battery.device_label
+      $('subtitle').textContent=[battery.model,battery.family,battery.batch && 'Batch '+battery.batch,
+        battery.internal_serial && 'Serial '+battery.internal_serial,
+        battery.production_date && 'Produced '+battery.production_date].filter(Boolean).join(' · ')
+    }
+  }catch(error){
+    if(current===routeRevision) $('subtitle').textContent=error.message
+  }
+}
+async function loadPage(startAt) {
+  const current=++revision, page=pages[pageName]
   $('prev').disabled=$('next').disabled=true
   $('status').textContent='Loading…'
+  $('searchError').textContent=''
   try {
-    const page=await request('/tests?'+query+'&limit='+size+'&offset='+start)
+    const response=await request('/'+pageName+'?'+query+'&limit='+size+'&offset='+startAt)
     if(current!==revision) return
-    offset=start
+    offset=startAt
     $('results').replaceChildren()
     $('empty').hidden=true
-    page.tests.forEach(addRow)
-    const n=page.tests.length
+    const items=response[pageName]
+    items.forEach(pageName==='tests'?addRow:addDirectoryRow)
+    const n=items.length
     if(!n) {
-      if(query.toString() || start) empty('No matching tests','Try a different search or date range.','Clear filters',()=>$('filters').reset())
-      else empty('Upload your first test','Choose MAT files or a JSON header and its measurement file.','Choose files',()=>$('add').click())
+      if(query.size>scope.size || startAt) empty('No matching '+page.plural,'Try a different search or filter.','Clear filters',()=>$('filters').reset())
+      else if(scope.size) empty('No records in this view','Browse all '+page.plural+' to see other results.','Show all',()=>{location.hash=pageName})
+      else empty('No '+page.plural+' yet','Choose MAT files or a JSON header and its measurement file.','Upload test',()=>$('add').click())
     }
-    $('status').textContent=n && (start || page.has_more) ? 'Tests '+(start+1)+'–'+(start+n) : n+(n===1?' test':' tests')
-    $('prev').disabled=!start
-    $('next').disabled=!page.has_more
+    $('status').textContent=n && (startAt || response.has_more) ? (startAt+1)+'–'+(startAt+n)+' '+page.plural : countLabel(n,page.singular,page.plural)
+    $('prev').disabled=!startAt
+    $('next').disabled=!response.has_more
   } catch(e) {
     if(current!==revision) return
     $('results').replaceChildren()
-    $('status').textContent='Unable to load tests'
-    empty('Could not load tests',e.message,'Try again',()=>loadPage(start))
+    $('empty').hidden=true
+    $('status').textContent='Unable to load '+page.plural
+    $('searchError').textContent=e.message
   }
 }
 $('prev').onclick=()=>loadPage(offset-size)
 $('next').onclick=()=>loadPage(offset+size)
 $('toggle').onclick=()=>{
-  $('dates').hidden=!$('dates').hidden
-  $('toggle').setAttribute('aria-expanded',String(!$('dates').hidden))
+  $('advanced').hidden=!$('advanced').hidden
+  $('toggle').setAttribute('aria-expanded',String(!$('advanced').hidden))
 }
-const {q,start,end}=$('filters').elements
 function filter(){
   clearTimeout(pending)
-  query=new URLSearchParams()
+  query=new URLSearchParams(scope)
   if(q.value.trim()) query.set('q',q.value.trim())
-  if(start.value) query.set('measured_from',start.valueAsDate.toISOString())
-  if(end.value) query.set('measured_before',new Date(end.valueAsNumber+86400000).toISOString())
-  $('toggle').querySelector('span').textContent=start.value||end.value?'Date range •':'Date range'
+  if(pageName==='tests'){
+    if(start.value) query.set('measured_from',start.valueAsDate.toISOString())
+    if(end.value) query.set('measured_before',new Date(end.valueAsNumber+86400000).toISOString())
+    if(kind.value) query.set('kind',kind.value)
+    if(saturated.value) query.set('saturated',saturated.value)
+  }
+  const count=query.size-scope.size-(query.has('q')?1:0)
+  $('toggle').querySelector('span').textContent=count?'Filters ('+count+')':'Filters'
+  $('logic').disabled=!q.value.trim()
   loadPage(0)
 }
+$('addTerm').onclick=()=>{
+  const text=$('term').value.trim()
+  if(!text){$('term').focus();return}
+  const field=$('searchField').value
+  const prefix=field==='any' ? '' : field+':'
+  const connector=q.value.trim() ? ' '+$('logic').value+' ' : ''
+  const next=q.value.trim()+connector+prefix+'"'+text.replaceAll('"','""')+'"'
+  if(next.length>q.maxLength){$('searchError').textContent='Shorten the search to 1,000 characters.';return}
+  q.value=next
+  $('term').value=''
+  filter()
+}
+$('term').onkeydown=event=>{
+  if(event.key==='Enter'){event.preventDefault();$('addTerm').click()}
+}
 $('filters').onsubmit=e=>{e.preventDefault();filter()}
-q.oninput=()=>{clearTimeout(pending);pending=setTimeout(filter,250)}
+q.oninput=()=>{
+  $('logic').disabled=!q.value.trim()
+  clearTimeout(pending)
+  pending=setTimeout(filter,250)
+}
+kind.onchange=saturated.onchange=filter
 start.onchange=end.onchange=()=>{
   end.min=start.value
   start.max=end.value
   if($('filters').reportValidity()) filter()
 }
 $('filters').onreset=()=>{end.min=start.max='';queueMicrotask(filter)}
+window.addEventListener('hashchange',route)
 for(const button of document.querySelectorAll('.close')) button.onclick=()=>button.closest('dialog').close()
 const uploadButton=$('pair').querySelector('button')
 const fileInputs=$('pair').querySelectorAll('input[type=file]')
 function updateUploadButton(){
   const count=$('matFiles').disabled ? 0 : $('matFiles').files.length
-  uploadButton.textContent=count>1 ? 'Upload '+count+' tests' : 'Upload test'
+  uploadButton.textContent=count>1 ? 'Upload '+count+' files' : 'Upload test'
 }
 function clearUploadResult(){
   $('error').textContent=''
@@ -350,8 +609,10 @@ $('uploadMode').onchange=()=>{
   const mat=$('uploadMode').value==='mat'
   clearUploadResult()
   $('testDefaults').disabled=$('testDefaults').hidden=!mat
+  $('batteryDefaults').hidden=!mat
+  for(const field of $('batteryDefaults').querySelectorAll('input,select')) field.disabled=!mat
   $('uploadHint').textContent=mat
-    ? 'Select Clarity or Sense files with their original filenames. Each file creates one test.'
+    ? 'Select Clarity or Sense files with their original filenames. Run endings are detected automatically.'
     : 'Select the two files from the same battery test.'
   for(const input of fileInputs){
     input.disabled=(input===$('matFiles'))!==mat
@@ -373,7 +634,7 @@ $('pair').onsubmit=async e=>{
   e.preventDefault()
   const mode=$('uploadMode')
   const body=new FormData(e.target)
-  const controls=[mode,...e.target.querySelectorAll('button,fieldset,input[type=file]'),$('upload').querySelector('.close')].filter(el=>!el.disabled)
+  const controls=[mode,...e.target.querySelectorAll('button,fieldset,input[type=file],#batteryDefaults :is(input,select)'),$('upload').querySelector('.close')].filter(el=>!el.disabled)
   for(const control of controls) control.disabled=true
   $('upload').oncancel=event=>event.preventDefault()
   uploadButton.textContent='Uploading…'
@@ -391,7 +652,7 @@ $('pair').onsubmit=async e=>{
       }else{
         e.target.reset()
       }
-      $('batchSummary').textContent=saved+' of '+result.results.length+' tests uploaded.'+
+      $('batchSummary').textContent=saved+' of '+result.results.length+' files uploaded.'+
         (failed.length ? ' Select only failed files to retry.' : '')
       return
     }
@@ -406,6 +667,6 @@ $('pair').onsubmit=async e=>{
     updateUploadButton()
   }
 }
-loadPage(0)
+route()
 </script>
 </html>

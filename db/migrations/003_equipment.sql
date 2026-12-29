@@ -10,10 +10,23 @@ SELECT pair_id, header->>'schema_version' AS schema_version,
        COALESCE(header#>>'{test,location}', header#>>'{instrument,location}') AS location,
        header->'instrument'->>'firmware_version' AS firmware_version,
        header->'instrument'->>'last_calibration_date' AS last_calibration_date,
-       header->'device'->>'device_id' AS device_id,
-       header->'device'->'attributes' AS attributes,
-       header#>>'{device,batch}' AS batch,
-       header#>>'{device,serial_number}' AS device_serial_number
+       COALESCE(header#>>'{device,device_label}', header#>>'{device,device_id}') AS device_id,
+       COALESCE(header#>'{device,family,attributes}', header#>'{device,attributes}') AS attributes,
+       COALESCE(header#>>'{device,family,batch}', header#>>'{device,batch}',
+                header#>>'{device,attributes,Lot / Batch Number,value}') AS batch,
+       COALESCE(header#>>'{device,internal_serial}', header#>>'{device,serial_number}') AS device_serial_number,
+       header#>>'{device,family,production_date}' AS production_date,
+       header#>>'{device,age,description}' AS age_description,
+       header#>'{device,age,cycles}' AS age_cycles,
+       header#>>'{device,age,unit}' AS age_unit,
+       COALESCE(header#>>'{device,project,name}',
+                header#>>'{device,attributes,Project Code,value}') AS device_project,
+       header#>>'{device,project,customer}' AS customer,
+       CASE COALESCE(header#>>'{test,test_conditions,saturated,value}',
+                     header#>>'{test,test_conditions,saturated}')
+           WHEN 'true' THEN true WHEN 'false' THEN false
+       END AS saturated,
+       header#>'{test,test_conditions,end_voltage}' AS end_voltage
 FROM test_headers;
 
 CREATE OR REPLACE VIEW test_device_attributes AS

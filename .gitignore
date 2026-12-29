@@ -3,4 +3,5 @@ venv/
 __pycache__/
 uploads/
 personal_todo.txt
-data/
+data/*
+!data/example_instrument_upload.json
