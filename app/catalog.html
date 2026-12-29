@@ -218,7 +218,7 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <details id="batteryDefaults" hidden>
 <summary>Battery details</summary>
 <div class="testInputs">
-<label>Provider (manufacturer)<input name="manufacturer" disabled></label>
+<label>Manufacturer<input name="manufacturer" disabled></label>
 <label>Production date<input type="date" name="production_date" disabled></label>
 <label>Battery age<select name="age_description" disabled>
 <option value="">From file</option><option>New from box</option>
@@ -311,7 +311,7 @@ async function show(id) {
     $('info').textContent=[t.device_label || t.cell_name,t.tester_id ?? t.instrument_name,t.measured_at && stamp(t.measured_at)+' UTC'].filter(Boolean).join(' · ')
     $('links').replaceChildren()
     if(t.battery_id) $('links').append(link('Battery history',batteryPath(t.battery_id)))
-    if(t.provider_id) $('links').append(link(t.provider_name,providerPath(t.provider_id)))
+    if(t.provider_id) $('links').append(link('Provider · '+t.provider_name,providerPath(t.provider_id)))
     if(t.run_id) $('links').append(link('View run',runPath(t)))
     for(const kind of ['header','data']){
       const node=$(kind+'Link')
@@ -423,7 +423,7 @@ function empty(title,description,action,callback){
   btn.onclick=callback
 }
 const commonFields={any:'Any field',provider:'Provider'}
-const batteryFields={...commonFields,battery:'Battery',batch:'Batch',family:'Family',model:'Battery model',serial:'Battery serial'}
+const batteryFields={...commonFields,manufacturer:'Manufacturer',battery:'Battery',batch:'Batch',family:'Family',model:'Battery model',serial:'Battery serial'}
 const pages={
   tests:{
     title:'Battery tests',singular:'record',plural:'records',

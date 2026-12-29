@@ -5,7 +5,7 @@ The instrument sends a JSON header and a data file to the FastAPI service. Postg
 ## Browse tests
 
 Open [Cell Lab](http://localhost:8000/) after starting Compose. Select **Providers**
-to browse manufacturers, open a provider's batteries, then select a battery to
+to browse suppliers, open a provider's batteries, then select a battery to
 see its history. Each row opens the recorded header and both downloads.
 Anyone with network access to this API can read these files. Keep this instance
 on a trusted network.
@@ -17,6 +17,7 @@ for the Tests tab include the following.
 
 ```text
 provider:Samsung AND (type:Charge OR type:Discharge)
+provider:Husqvarna AND family:NMC622
 family:NMC622 OR (batch:GJ3T AND serial:2)
 operator:"Lars Eriksson" AND saturated:false
 kind:run_end AND battery:Sam33G3-1
@@ -37,7 +38,7 @@ Paired uploads preserve the supplied header. MAT-only uploads generate one.
   `kind=measurement|run_end` or `saturated=true|false`.
 - GET /providers and /batteries accept q, limit and offset. A provider ID
   narrows /batteries via `provider_id`. Use `unassigned=true` to find batteries
-  whose manufacturer is unknown. GET /providers/{provider_id} and
+  whose provider is unknown. GET /providers/{provider_id} and
   /batteries/{battery_id} return summaries with counts and dates.
 - GET /tests/{pair_id} returns the indexed fields and parsed header.
 - GET /tests/{pair_id}/files/header and /files/data under the same test return attachments.
@@ -88,8 +89,9 @@ paired upload with an explicit offset.
   Production date, age, project and customer require actual values from the
   export or the form.
 - `NMC622-LD17` retains its entire label. The parser treats `NMC622` as the
-  family and provisionally reads `LD17` as the internal serial. The label
-  alone does not establish a manufacturer or capacity.
+  family and provisionally reads `LD17` as the internal serial. The catalog
+  uses Husqvarna as the local provider for this specific label. The actual
+  cell manufacturer and capacity remain unspecified unless supplied.
 - `Lix` and `Lix2` select linear and logarithmic spacing. Separation comes
   from `n_sep`, points per decade from `nfPDec`, and duration from `TestTime`.
   The `io` suffix selects In Operando Scan.
@@ -125,13 +127,16 @@ belong to different batteries.
 [The example header](data/example_instrument_upload.json) illustrates
 `device.family` with its manufacturer, model, batch, production date and
 attributes. The individual battery has a `device_label`, `internal_serial`,
-`age` and `project`. The provider is `device.family.manufacturer`.
+`age` and `project`. The catalog uses `device.family.manufacturer` as the
+default provider. An exact label in `battery_provider_overrides` takes
+precedence for provider navigation and search. `manufacturer:` always searches
+the recorded manufacturer. Provider assignments leave the JSON unchanged.
 `device.project.customer` identifies the customer for the battery project.
 `test.project` identifies the measurement project.
 
 Supply `instrument.model` and `device.device_label` for nested headers.
 Older `device.device_id`, string family and flat attributes remain readable.
-A battery is identified by its manufacturer, label and batch. On upgrade,
+A battery is identified by its provider, label and batch. On upgrade,
 existing Samsung labels containing the batch are linked to the corresponding
 canonical label. The original headers and attachments remain unchanged.
 
@@ -153,7 +158,7 @@ No unit conversion is performed.
 PostgreSQL indexes each header in the upload transaction and backfills
 existing nested JSONB headers on startup.
 
-- `battery_providers` and `batteries` give manufacturers and individual cells
+- `battery_providers` and `batteries` give suppliers and individual cells
   persistent IDs. The `battery_catalog` view provides activity summaries.
 - `test_details` stores the device manufacturer, model and family, declared
   filename, timezone, channel, operator, test type, procedure, description,

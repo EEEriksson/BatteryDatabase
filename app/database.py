@@ -298,9 +298,9 @@ def find_test(pair_id):
 
 _BATTERY_FIELDS = {
     "any": """concat_ws(' ', device_label, coalesce(provider_name, 'Unknown provider'),
-                        family, model, batch, internal_serial)""",
+                        manufacturer, family, model, batch, internal_serial)""",
     "battery": "device_label", "provider": "coalesce(provider_name, 'Unknown provider')",
-    "manufacturer": "provider_name",
+    "manufacturer": "manufacturer",
     "family": "family", "model": "model", "batch": "batch", "serial": "internal_serial",
 }
 

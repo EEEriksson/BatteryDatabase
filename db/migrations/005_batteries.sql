@@ -7,6 +7,12 @@ CREATE TABLE IF NOT EXISTS battery_providers (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS battery_provider_name_idx ON battery_providers (lower(name));
 
+-- A battery's supplier can differ from the manufacturer in its instrument header.
+CREATE TABLE IF NOT EXISTS battery_provider_overrides (
+    device_label text PRIMARY KEY,
+    provider_id uuid NOT NULL REFERENCES battery_providers
+);
+
 CREATE TABLE IF NOT EXISTS batteries (
     battery_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     provider_id uuid REFERENCES battery_providers,
@@ -48,7 +54,9 @@ BEGIN
     IF rec.family = '33G3' AND rec.label = 'Sam33' || rec.batch || '-' || rec.serial THEN
         rec.label := 'Sam33G3-' || rec.serial;
     END IF;
-    IF rec.manufacturer IS NOT NULL THEN
+    SELECT provider_id INTO provider FROM battery_provider_overrides
+    WHERE device_label = upper(btrim(rec.label));
+    IF provider IS NULL AND rec.manufacturer IS NOT NULL THEN
         INSERT INTO battery_providers (name) VALUES (rec.manufacturer)
         ON CONFLICT DO NOTHING;
         SELECT provider_id INTO provider FROM battery_providers WHERE lower(name) = lower(rec.manufacturer);
@@ -117,8 +125,10 @@ SELECT b.battery_id, b.provider_id, p.name AS provider_name, b.device_label, b.f
        b.model, b.batch, b.internal_serial, b.production_date,
        count(*) FILTER (WHERE NOT fp.is_run_end) AS measurement_count,
        count(*) FILTER (WHERE fp.is_run_end) AS run_end_count,
-       min(fp.measured_at) AS first_seen, max(fp.measured_at) AS last_seen
+       min(fp.measured_at) AS first_seen, max(fp.measured_at) AS last_seen,
+       string_agg(DISTINCT d.manufacturer, ', ' ORDER BY d.manufacturer) AS manufacturer
 FROM batteries b
 JOIN file_pairs fp USING (battery_id)
 LEFT JOIN battery_providers p USING (provider_id)
+LEFT JOIN test_details d USING (pair_id)
 GROUP BY b.battery_id, p.name;
