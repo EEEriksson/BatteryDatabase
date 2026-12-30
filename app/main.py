@@ -17,16 +17,17 @@ from io import BytesIO
 
 import psycopg2
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app import upload_limits
-from app.mat_worker import MatWorkerError, parse_mat, read_impedance
+from app import run_edits, spectrum_cache, upload_limits
+from app.mat_worker import MatWorkerError, parse_mat_with_spectrum, read_impedance
 from app.upload_form import UploadRoute, check_stream
 from app.upload_storage import pair_paths
 from app.search import SearchError
 from app.database import (
     get_db_connection, search_tests, find_test, find_spectrum_files,
-    list_batteries, list_providers,
+    list_batteries, list_providers, list_runs,
     get_or_create_cell,
     get_or_create_instrument,
     get_tests_by_instrument,
@@ -36,6 +37,9 @@ from app.database import (
 
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "uploads"))
 MIGRATIONS = Path(__file__).resolve().parents[1] / "db" / "migrations"
+RUN_INACTIVITY_MINUTES = int(os.getenv("RUN_INACTIVITY_MINUTES", "10"))
+if not 1 <= RUN_INACTIVITY_MINUTES <= 525600:
+    raise ValueError("RUN_INACTIVITY_MINUTES must be a positive number of minutes up to one year")
 
 
 @asynccontextmanager
@@ -46,6 +50,8 @@ async def lifespan(app: FastAPI):
             with closing(get_db_connection()) as conn, conn, conn.cursor() as cur:
                 for migration in migrations:
                     cur.execute(migration.read_text(encoding="utf-8"))
+                cur.execute("UPDATE run_settings SET inactivity_minutes = %s WHERE inactivity_minutes <> %s",
+                            (RUN_INACTIVITY_MINUTES, RUN_INACTIVITY_MINUTES))
                 cur.execute("""
                     INSERT INTO users (user_id, username)
                     VALUES ('11111111-1111-1111-1111-111111111111', 'alice')
@@ -192,7 +198,7 @@ def upload_mat(data_file: UploadFile, defaults=None):
     check_stream("data_file", data_file.file)
     filename = original_name(data_file, "")
     try:
-        header, is_run_end = parse_mat(filename, data_file.file, defaults)
+        header, is_run_end, spectrum = parse_mat_with_spectrum(filename, data_file.file, defaults)
         content = json.dumps(header, indent=2, allow_nan=False).encode("utf-8")
     except MatWorkerError as exc:
         raise HTTPException(503, "MAT reader unavailable or timed out. Please retry.") from exc
@@ -202,7 +208,7 @@ def upload_mat(data_file: UploadFile, defaults=None):
         raise HTTPException(400, str(exc)) from exc
     with BytesIO(content) as stream:
         metadata = UploadFile(stream, filename=filename[:-4] + ".json")
-        return store_file_pair(metadata, data_file, is_run_end=is_run_end)
+        return store_file_pair(metadata, data_file, is_run_end=is_run_end, spectrum=spectrum)
 
 
 @uploads.post("/upload-pair")
@@ -216,7 +222,7 @@ def upload_file_pair(
 app.include_router(uploads)
 
 
-def store_file_pair(metadata_file: UploadFile, data_file: UploadFile, *, is_run_end=False):
+def store_file_pair(metadata_file: UploadFile, data_file: UploadFile, *, is_run_end=False, spectrum=None):
     check_stream("data_file", data_file.file)
     check_stream("metadata_file", metadata_file.file)
     metadata_content = metadata_file.file.read()
@@ -334,6 +340,9 @@ def store_file_pair(metadata_file: UploadFile, data_file: UploadFile, *, is_run_
             raise HTTPException(400, "Invalid header values") from exc
         raise
 
+    # Publish only after commit. Cache failure must never remove a committed attachment.
+    if spectrum is not None and not is_run_end:
+        spectrum_cache.put_spectrum(pair_id, data_path, spectrum)
     return {
         "pair_id": pair_id,
         "status": "success",
@@ -424,6 +433,33 @@ def battery_detail(battery_id: UUID):
     if not rows:
         raise HTTPException(404, "Battery not found")
     return rows[0]
+
+
+@app.get("/runs")
+def runs(q: SearchQuery = "", battery_id: UUID | None = None,
+         limit: PageLimit = 25, offset: PageOffset = 0):
+    """Measurement runs ordered by latest activity, including runs without closing files."""
+    rows = list_runs(q, limit + 1, offset, battery_id=battery_id)
+    return {"runs": rows[:limit], "has_more": len(rows) > limit,
+            "inactivity_minutes": RUN_INACTIVITY_MINUTES}
+
+
+class RunEdit(BaseModel):
+    action: Literal["split", "merge", "reset"]
+    target_id: UUID
+    version: str = Field(min_length=1, max_length=128)
+
+
+@app.get("/runs/{run_id}/editor")
+def run_editor(run_id: UUID, limit: PageLimit = 20, offset: PageOffset = 0):
+    """Review chronological measurements, corrections and eligible neighboring runs."""
+    return run_edits.editor(run_id, limit, offset)
+
+
+@app.post("/runs/{run_id}/edits")
+def edit_run(run_id: UUID, edit: RunEdit):
+    """Split before a measurement, merge an adjacent run or reset a measurement's rule."""
+    return run_edits.apply_edit(run_id, edit.action, edit.target_id, edit.version)
 
 
 def validate_voltage_range(field, gt, lt, gte, lte):
@@ -526,7 +562,7 @@ def spectrum_job():
         _SPECTRUM_JOBS.release()
 
 
-def read_spectrum_file(record):
+def read_spectrum_file(pair_id, record):
     if record is None:
         raise HTTPException(404, "Test not found")
     if record["record_kind"] == "run_end":
@@ -535,8 +571,13 @@ def read_spectrum_file(record):
         path = stored_file(record["data_path"])
         if not (record["data_filename"] or path.name).lower().endswith(".mat"):
             raise HTTPException(422, "An impedance diagram requires a MAT file.")
+        data = spectrum_cache.get_spectrum(pair_id, path)
+        if data is not None:
+            return data
         with path.open("rb") as stream:
-            return read_impedance(stream)
+            data = read_impedance(stream)
+        spectrum_cache.put_spectrum(pair_id, path, data)
+        return data
     except MatWorkerError as exc:
         raise HTTPException(503, "MAT reader unavailable or timed out. Please retry.") from exc
     except ValueError as exc:
@@ -549,7 +590,7 @@ def read_spectrum_file(record):
 def impedance(pair_id: UUID):
     """Return original signed Z values in ohms. The chart plots -Im(Z)."""
     with spectrum_job():
-        return read_spectrum_file(find_spectrum_files([pair_id]).get(str(pair_id)))
+        return read_spectrum_file(pair_id, find_spectrum_files([pair_id]).get(str(pair_id)))
 
 
 @app.get("/spectra")
@@ -563,7 +604,7 @@ async def spectra(request: Request, pair_id: Annotated[list[UUID], Query(min_len
             if await request.is_disconnected():
                 raise HTTPException(499, "Client closed request")
             try:
-                data = await run_in_threadpool(read_spectrum_file, records.get(key))
+                data = await run_in_threadpool(read_spectrum_file, key, records.get(key))
                 results[key] = {"pair_id": key, "data": data}
             except HTTPException as exc:
                 if exc.status_code not in (404, 422):

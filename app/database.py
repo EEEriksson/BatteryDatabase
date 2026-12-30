@@ -208,14 +208,8 @@ _TEST_NAMES = """
     LEFT JOIN battery_providers p USING (provider_id)
 """
 _TEST_RUNS = """
-    LEFT JOIN test_runs r ON r.battery_id = fp.battery_id AND (
-        r.run_id = fp.pair_id OR (
-            NOT fp.is_run_end AND r.instrument_id = fp.instrument_id AND r.tester_id = e.tester_id
-            AND r.channel_number IS NOT DISTINCT FROM d.channel_number
-            AND fp.measured_at <= r.run_ended_at
-            AND (r.previous_end IS NULL OR fp.measured_at > r.previous_end)
-        )
-    )
+    LEFT JOIN run_events member ON member.pair_id = fp.pair_id
+    LEFT JOIN run_events r ON r.pair_id = member.run_id
 """
 
 _COMPARISON = """
@@ -236,7 +230,8 @@ _CATALOG = f"""
            {_CAN_PLOT} AS can_plot,
            fp.battery_id, b.device_label, b.provider_id, p.name AS provider_name,
            CASE WHEN fp.is_run_end THEN 'run_end' ELSE 'measurement' END AS record_kind,
-           r.run_id, r.run_ended_at,
+           member.run_id, run_status(r) AS run_status,
+           CASE WHEN r.is_run_end THEN r.measured_at END AS run_ended_at,
            d.manufacturer, d.device_model, d.family, d.file_name, d.timezone,
            d.channel_number, d.operator_name, d.test_type, d.procedure_name,
            d.description, d.project, d.comment, d.spacing_type,
@@ -303,7 +298,9 @@ def search_tests(q, measured_from, measured_before, limit, offset, *,
         ("fp.measured_at < %s", measured_before),
         ("fp.battery_id = %s", str(battery_id) if battery_id else None),
         ("b.provider_id = %s", str(provider_id) if provider_id else None),
-        ("r.run_id = %s", str(run_id) if run_id else None),
+        # A previous bookmark can refer to any member, including before a late
+        # upload or an explicit end marker changed the canonical ID.
+        ("member.run_id = (SELECT run_id FROM run_events WHERE pair_id = %s)", str(run_id) if run_id else None),
         ("e.saturated = %s", saturated),
         *voltages,
     ):
@@ -314,15 +311,14 @@ def search_tests(q, measured_from, measured_before, limit, offset, *,
         predicates.append("fp.is_run_end = %s")
         params.append(kind == "run_end")
     if comparison_only:
-        # Walk the primary key for selection. Only a run-scoped selection needs
-        # to compute the window over all run endings.
+        # Walk the primary key for selection without fetching complete records.
         sql = _COMPARISON
-        if q.strip() or run_id or saturated is not None:
+        if q.strip() or saturated is not None:
             sql += _TEST_DETAILS
         if q.strip():
             sql += _TEST_NAMES
         if run_id:
-            sql += _TEST_RUNS
+            sql += " JOIN run_events member ON member.pair_id = fp.pair_id"
         predicates.append(_CAN_PLOT)
         if after_id is not None:
             predicates.append("fp.pair_id > %s")
@@ -344,10 +340,56 @@ def find_test(pair_id):
     sql = _CATALOG.format(extra=""", fp.metadata_path, fp.data_path, h.header,
         h.header_filename, h.data_filename, ending.end_voltage AS run_end_voltage""")
     rows = _rows(sql + """
-        LEFT JOIN test_equipment ending ON ending.pair_id = r.run_id
+        LEFT JOIN test_equipment ending ON r.is_run_end AND ending.pair_id = r.run_id
         WHERE fp.pair_id = %s
     """, (str(pair_id),))
     return rows[0] if rows else None
+
+
+_RUN_FIELDS = {
+    "battery": "b.device_label", "provider": "coalesce(p.name, 'Unknown provider')",
+    "instrument": "concat_ws(' ', i.model_name, r.tester_id)", "tester": "r.tester_id",
+    "channel": "r.channel_number", "status": "r.status",
+    "any": """concat_ws(' ', b.device_label, p.name, i.model_name, r.tester_id,
+                        r.channel_number, r.status, r.run_id)""",
+}
+
+
+def list_runs(q, limit, offset, *, battery_id=None):
+    conditions, params = ["r.measurement_count > 0"], []
+    if q.strip():
+        condition, terms = search_condition(q, _RUN_FIELDS)
+        conditions.append(condition)
+        params.extend(terms)
+    if battery_id:
+        conditions.append("r.battery_id = %s")
+        params.append(str(battery_id))
+    # Look up plottable attachment counts only for the requested page.
+    sql = f"""
+        SELECT page.*, (
+            SELECT count(*) FROM run_corrections c JOIN run_events m USING (pair_id)
+            WHERE m.run_id = page.run_id
+        ) AS correction_count, (
+            SELECT count(*) FROM run_events m
+            JOIN file_pairs fp USING (pair_id)
+            JOIN test_headers h USING (pair_id)
+            WHERE m.run_id = page.run_id AND {_CAN_PLOT}
+        ) AS plottable_count
+        FROM (
+            SELECT r.run_id, r.battery_id, b.device_label, p.name AS provider_name,
+                   i.model_name AS instrument_name, r.tester_id, r.channel_number,
+                   r.started_at, r.last_measured_at, r.finished_at, r.run_ended_at,
+                   r.measurement_count, r.status
+            FROM test_runs r JOIN batteries b USING (battery_id)
+            JOIN instruments i USING (instrument_id)
+            LEFT JOIN battery_providers p USING (provider_id)
+            WHERE {" AND ".join(conditions)}
+            ORDER BY r.last_measured_at DESC, r.run_id
+            LIMIT %s OFFSET %s
+        ) page
+        ORDER BY page.last_measured_at DESC, page.run_id
+    """
+    return _rows(sql, params + [limit, offset])
 
 
 _BATTERY_FIELDS = {

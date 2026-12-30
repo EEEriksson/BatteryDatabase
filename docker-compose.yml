@@ -28,9 +28,11 @@ services:
       <<: *upload-limits
       DB_HOST: db
       MAT_WORKER_URL: http://mat-worker:8010
+      SPECTRUM_CACHE_DIR: /var/cache/nyquist
     networks: [default, parsing]
     volumes:
       - ./uploads:/app/uploads
+      - spectrum_cache:/var/cache/nyquist
     depends_on:
       db:
         condition: service_started
@@ -81,3 +83,4 @@ networks:
 
 volumes:
   postgres_data:
+  spectrum_cache:

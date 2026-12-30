@@ -33,6 +33,7 @@ def get_spectra(ids, disconnected=lambda: False):
 class SpectrumBatchTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, SPECTRUM_CACHE_DIR=str(root / "cache")))
         self.enterContext(patch.object(main, "UPLOAD_DIR", root))
         self.path = root / "legacy.MAT"
         self.path.write_bytes(b"sample")
@@ -43,6 +44,20 @@ class SpectrumBatchTests(unittest.TestCase):
         self.read = self.enterContext(patch.object(main, "read_impedance"))
         self.sample = {"real": [1.0], "imag": [-2.0], "frequency_hz": None}
         self.read.return_value = self.sample
+
+    def test_batch_and_single_route_share_the_rebuilt_cache(self):
+        key = self.ids[0]
+        self.assertEqual(get_spectra([key])[2]["spectra"][0]["data"], self.sample)
+        self.assertEqual(main.impedance(key), self.sample)
+        self.assertEqual(get_spectra([key])[2]["spectra"][0]["data"], self.sample)
+        self.read.assert_called_once()
+        self.path.write_bytes(b"updated")
+        self.assertEqual(main.impedance(key), self.sample)
+        self.assertEqual(self.read.call_count, 2)
+        self.path.unlink()
+        with self.assertRaises(main.HTTPException) as error:
+            main.impedance(key)
+        self.assertEqual(error.exception.status_code, 404)
 
     def test_batch_size_and_uuid_validation_precede_lookup(self):
         for invalid in ([], ["invalid"], self.ids + [str(uuid4())]):

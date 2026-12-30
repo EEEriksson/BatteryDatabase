@@ -48,7 +48,7 @@ class UploadLimitsTests(unittest.TestCase):
             yield payload[-3:] + b"--test\r\n"
             self.fail("An oversized upload must be stopped before reading the next part")
 
-        with patch.object(main, "parse_mat") as reader, patch.object(main, "store_file_pair") as store:
+        with patch.object(main, "parse_mat_with_spectrum") as reader, patch.object(main, "store_file_pair") as store:
             for path, field, limit in [
                 ("/upload-mat", "data_file", 10), ("/upload-pair", "data_file", 10),
                 ("/upload-pair", "metadata_file", 5),
@@ -106,7 +106,7 @@ class UploadLimitsTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as error:
                     main.store_file_pair(UploadFile(BytesIO(meta)), UploadFile(BytesIO(data)))
                 self.assertEqual(error.exception.status_code, 413)
-            with patch.object(main, "parse_mat", return_value=({"larger": "header"}, False)):
+            with patch.object(main, "parse_mat_with_spectrum", return_value=({"larger": "header"}, False, None)):
                 with self.assertRaises(HTTPException) as error:
                     main.upload_mat(UploadFile(BytesIO(b"x"), filename="sample.mat"))
                 self.assertEqual(error.exception.status_code, 413)

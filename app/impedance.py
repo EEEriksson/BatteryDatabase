@@ -27,6 +27,9 @@ def valid_spectrum(value):
 def _vector(array):
     import numpy as np
 
+    # simplify_cells=True on the upload path unwraps a one-point vector.
+    if isinstance(array, (float, complex, int, np.number)):
+        array = np.asarray(array)
     if (not isinstance(array, np.ndarray) or array.dtype.kind not in "iufc"
             or array.ndim > 2 or (array.ndim == 2 and 1 not in array.shape) or not array.size):
         raise ValueError("Expected a single, non-empty numeric spectrum")
@@ -61,6 +64,17 @@ def extract_impedance(stream):
     else:
         raise ValueError("This MAT file does not contain a supported impedance spectrum")
 
+    return _spectrum(z, hz)
+
+
+def spectrum_from_eis(eis):
+    """Worker only. Use the already decoded EIS_n from a direct MAT upload."""
+    z = _vector(eis["EIS"])
+    hz = _vector(eis["theFreqs"]) if "theFreqs" in eis else None
+    return _spectrum(z, hz)
+
+
+def _spectrum(z, hz):
     if hz is not None and (len(hz) != len(z) or hz.imag.any()):
         raise ValueError("Expected one real frequency per impedance value")
     result = {

@@ -2,6 +2,7 @@
 venv/
 __pycache__/
 uploads/
+/.spectrum-cache/
 /backups/
 personal_todo.txt
 data/*

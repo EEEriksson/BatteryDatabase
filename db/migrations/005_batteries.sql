@@ -106,19 +106,7 @@ BEGIN
 END;
 $$;
 
--- Each final state closes the interval after the preceding marker. Compute the
--- bounds from markers only, so upload order does not affect run membership.
-CREATE OR REPLACE VIEW test_runs AS
-SELECT fp.pair_id AS run_id, fp.battery_id, fp.instrument_id, e.tester_id,
-       d.channel_number, fp.measured_at AS run_ended_at,
-       lag(fp.measured_at) OVER (
-           PARTITION BY fp.battery_id, fp.instrument_id, e.tester_id, d.channel_number
-           ORDER BY fp.measured_at, fp.pair_id
-       ) AS previous_end
-FROM file_pairs fp
-JOIN test_equipment e USING (pair_id)
-JOIN test_details d USING (pair_id)
-WHERE fp.is_run_end;
+-- The test_runs view is defined with the measurement index in migration 008.
 
 CREATE OR REPLACE VIEW battery_catalog AS
 SELECT b.battery_id, b.provider_id, p.name AS provider_name, b.device_label, b.family,

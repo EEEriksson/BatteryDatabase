@@ -7,6 +7,9 @@ The instrument sends a JSON header and a data file to the FastAPI service. Postg
 Open [Cell Lab](http://localhost:8000/) after starting Compose. Select **Providers**
 to browse suppliers, open a provider's batteries, then select a battery to
 see its history. Each row opens the recorded header and both downloads.
+Open [Test runs](http://localhost:8000/#runs) to browse automatically grouped
+measurements. Open a row to filter its tests or choose **Plot run** to compare
+all its MAT measurements without changing the selections on the Tests tab.
 Anyone with network access to this API can read these files. Keep this instance
 on a trusted network.
 
@@ -48,6 +51,9 @@ Paired uploads preserve the supplied header. MAT-only uploads generate one.
 The first startup with migration 007 computes and indexes voltage columns for
 existing headers. Allow time and disk space for a one-time table rewrite and
 lock on large catalogs. Subsequent header writes update the columns automatically.
+Migration 008 indexes runs for existing timestamped measurements using the
+stored headers. Allow time for this first pass. To upgrade an existing stack,
+rebuild both readers with `docker compose up -d --build mat-worker api`.
 
 - GET /tests supports q, limit (1–100, default 25), offset, measured_from
   (inclusive) and measured_before (exclusive). Use timestamps with UTC offsets.
@@ -64,13 +70,27 @@ lock on large catalogs. Subsequent header writes update the columns automaticall
   narrows /batteries via `provider_id`. Use `unassigned=true` to find batteries
   whose provider is unknown. GET /providers/{provider_id} and
   /batteries/{battery_id} return summaries with counts and dates.
-- GET /tests/{pair_id} returns the indexed fields and parsed header.
-- GET /tests/{pair_id}/impedance reads the selected MAT file in the isolated
-  worker and returns signed `real`, `imag` and optional `frequency_hz` arrays.
+- GET /runs accepts `q`, `battery_id`, `limit` and `offset` and returns run
+  summaries, `has_more` and `inactivity_minutes`. Search by battery, provider,
+  instrument, tester, channel or status, e.g. `tester:CC1 AND status:inferred`.
+  The list excludes final states without measurements. Use the returned
+  `run_id` with /tests. A member's pair ID also resolves to its current run.
+- GET /runs/{run_id}/editor returns the measurements in chronological order
+  with `limit` and `offset`, the eligible neighbors, the saved corrections and
+  a `version` for the preview. Use the current run ID from /runs.
+- POST /runs/{run_id}/edits accepts JSON with `action`, `target_id` and the
+  preview's `version`. For `split` or `reset`, use the measurement's pair ID.
+  For `merge`, use the adjacent run ID. A 409 response means the run or a
+  neighbor changed. Refresh and review the new preview before trying again.
+- GET /tests/{pair_id} returns the indexed fields and parsed header. Both
+  detail and catalog rows include `run_id`, `run_status` and `run_ended_at`.
+- GET /tests/{pair_id}/impedance returns signed `real`, `imag` and optional
+  `frequency_hz` arrays from the shared cache or the isolated MAT worker.
 - GET /spectra accepts one to eight repeated `pair_id` parameters. Each item
   in `spectra` has the requested `pair_id` and either `data` or an `error`,
   in request order. Both spectrum routes return 429 when the two reading
-  slots per API process are occupied and 503 if the worker is unavailable.
+  slots per API process are occupied and 503 if an uncached read needs an
+  unavailable worker.
 - GET /tests/{pair_id}/files/header and /files/data under the same test return attachments.
 - POST /upload-pair returns pair_id on success.
 - GET /upload-limits returns the active per-file limits in bytes.
@@ -109,7 +129,7 @@ returns to all visible curves. File errors appear alongside the other results.
 There is no fixed comparison count limit. Selection fetches only metadata,
 100 records at a time. The browser requests one batch of up to eight spectra
 at a time. The server looks up their paths in one query and closes the database
-connection before reading the files sequentially through the isolated MAT worker.
+connection before reading the cache or parsing files sequentially in the worker.
 If the server is busy, loading stops and the completed batches remain available.
 The tab caches up to 512 spectra or 250,000 points, whichever comes first.
 The active diagram can contain more. Large plots use canvas to draw every sample.
@@ -130,6 +150,28 @@ legacy MATLAB `Nyquist` matrix. It preserves acquisition order and accepts
 up to 10,000 points within the worker response byte limit. Unsupported files
 still have details and downloads. State-only records have no spectrum.
 To link to a test directly, append `#tests?test_id=<pair_id>` to the catalog URL.
+
+### Shared Nyquist cache
+
+The isolated worker extracts supported spectra while decoding a direct MAT
+upload. The API writes a compressed copy after the upload commits. Existing
+measurements and JSON + MAT pairs populate the cache on first plot. Uploads
+still succeed when spectrum extraction is unsupported or the cache is unwritable.
+Run endings have no spectrum. Both chart endpoints share the same entries.
+
+Compose mounts the persistent `spectrum_cache` volume only on the API at
+`/var/cache/nyquist`. Standalone development uses `.spectrum-cache/` by default.
+Set `SPECTRUM_CACHE_DIR` to an empty string to disable the disk cache in a
+standalone process. Keep this directory separate from `uploads/`. PostgreSQL
+stores run membership and metadata. The spectrum cache stays outside the backup
+set and repopulates on demand after a restore.
+
+Each entry preserves the signed float64 values in acquisition order and is
+validated against the pair ID, file size, modification time and format version.
+Missing or corrupt entries automatically fall back to the original file.
+The two example instrument spectra take about 15 KB each before filesystem
+overhead. Size depends on the number of samples and their compressibility.
+There is no automatic eviction. Monitor disk space as the catalog grows.
 
 ### Upload MAT files
 
@@ -210,7 +252,30 @@ paired upload with an explicit offset.
   `EIS_n.U_sta` and `EIS_n.U_sto`. The top and sampling frequencies come from
   `f_top` and `ratesOut`.
 
-### Run endings
+### Automatic test runs
+
+PostgreSQL groups consecutive measurements for the same battery, instrument
+model, tester ID and channel in measurement-time order. A battery change on the
+same channel starts a new run. Include a distinct `test.channel_number` for
+each channel of a multi-channel tester. The direct MAT importer recognizes
+explicit numeric `channel_number` fields. Missing channels share an unspecified
+channel on that tester. Without a battery, tester ID or measurement time, the
+test remains available in **Tests** but has no inferred run.
+
+A new run starts when idle time exceeds **10 minutes**. Exactly 10 minutes
+still belongs to the previous run. Idle time starts at the preceding test's
+estimated finish, calculated from `test.start_time` and the numeric
+`test.signal_parameters.duration` in ms, s, sec, min or h. If the duration
+is missing or unsupported, the start time is used. Change
+`RUN_INACTIVITY_MINUTES` in `.env` and recreate the API to regroup the catalog.
+Late arrivals update neighboring runs. Uploading large historical batches
+oldest first avoids repeatedly recalculating the same run.
+
+**Active** means the latest run on its channel is still within the idle window.
+**Inferred** means the window expired or the channel moved on without a closing
+file. **Completed** means a matching final state was received. Refresh to see
+new measurements and status changes. The first measurement identifies a run
+until a closing file supplies the run ID. A late file can change membership.
 
 Upload state-only MAT files with **MAT files · generate JSON**. A file with
 `U_oc` and no measurement variables closes a run. It records the final
@@ -219,12 +284,38 @@ comes from the filename. The catalog stores the run flag separately and
 counts these files separately from measurements. Regular spectra can also
 contain `U_oc`.
 
-The `test_runs` view groups measurements by battery, instrument model,
-tester ID and channel. Each marker closes the interval after the preceding
-marker through its own timestamp. Its pair ID becomes the run ID. Files
-can arrive in any order. Without a closing marker the run ID stays empty.
+The `test_runs` view summarizes the membership recorded in `run_events`.
+A delayed marker closes only the most recent matching run on the channel.
+It cannot join separate runs across an idle gap, another battery or an earlier
+marker. If a marker and a measurement have identical timestamps, the
+measurement comes first. The next measurement starts a new run.
 The sample ending for serial `1` and the Clarity measurement for serial `2`
 belong to different batteries.
+
+### Correcting a run
+
+Open **Test runs → Edit run**. Each change has a confirmation step and
+applies to the shared catalog. Anyone with access to this unauthenticated
+API can make corrections.
+
+- **Split before** starts a new run at the chosen measurement. The editor
+  shows the oldest measurement first. Each side must contain at least one
+  measurement. A closing file stays with the later part.
+- **Merge with previous run** or **Merge with next run** joins consecutive
+  runs for the same battery, instrument and channel, even across a long idle
+  gap. A battery change or an explicit final state between them blocks the
+  merge. Repeat to combine more than two runs.
+- **Restore automatic** under **Manual changes** removes an individual
+  correction. Open the later run to restore a split, or the combined run to
+  restore a merge. The current inactivity threshold and any new measurements
+  determine the resulting grouping.
+
+PostgreSQL stores the corrections in `run_corrections` with the measurements
+that define the boundaries. They survive restarts, threshold changes and late
+uploads. A measurement arriving inside a merged gap joins the combined run
+unless a final state, battery change or manual split intervenes. The normal
+database backup includes these rules. Original headers, MAT files and cached
+spectra are unchanged.
 
 ### Nested instrument headers
 

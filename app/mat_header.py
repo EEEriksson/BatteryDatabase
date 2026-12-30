@@ -15,7 +15,7 @@ TEST_FIELDS = ("location", "operator", "procedure_name", "description", "project
 MEASUREMENT_VARIABLES = ("EIS_n", "n_sep", "nfPDec", "ratesOut", "f_top")
 MAT_VARIABLES = (
     *MEASUREMENT_VARIABLES, "test", "infoStr", *TEST_FIELDS,
-    "device", "U_oc", "I_gain", "I_peak", "sat",
+    "device", "U_oc", "I_gain", "I_peak", "sat", "channel_number",
 )
 EXPORT_NAME = re.compile(
     r"(?P<instrument>(?P<code>SB|CC)(?P<serial>[0-9]+[a-z]*))_[^_]+_"
@@ -153,6 +153,12 @@ def test_details(values, eis, info, defaults):
     details = {}
     for source in (values.get("test"), eis.get("test"), eis, values, info, defaults):
         if isinstance(source, dict):
+            # MATLAB often encodes whole channel numbers as doubles. Never infer
+            # the channel from the tester name or the battery's serial number.
+            channel = source.get("channel_number")
+            if (isinstance(channel, Real) and not isinstance(channel, bool)
+                    and -(2**31) <= channel < 2**31 and float(channel).is_integer()):
+                details.setdefault("channel_number", int(channel))
             for key in TEST_FIELDS:
                 value = source.get(key)
                 if isinstance(value, str) and value.strip():
@@ -168,6 +174,12 @@ def mat_header(filename, stream, defaults=None):
 
 def mat_export(filename, stream, defaults=None):
     """Return the header and a catalog-only flag for a final-state file."""
+    header, run_end, _ = mat_export_with_eis(filename, stream, defaults)
+    return header, run_end
+
+
+def mat_export_with_eis(filename, stream, defaults=None):
+    """Keep the original EIS_n available inside the worker without a second loadmat."""
     match = EXPORT_NAME.fullmatch(filename)
     if not match:
         raise ValueError("Expected a Clarity or Sense filename like SB3a_MCC_Sam33GJ3T-2-I2-Lix2_2026-09-12_17.40.48.mat")
@@ -200,7 +212,7 @@ def mat_export(filename, stream, defaults=None):
     # Ordinary spectra also contain U_oc. Only a state-only export closes a run.
     if not any(key in values for key in MEASUREMENT_VARIABLES):
         test["test_conditions"] = {"end_voltage": {"value": number(values, "U_oc"), "unit": "V"}}
-        return header, True
+        return header, True, {}
 
     spacing = {"type": "log" if match["log"] else "lin"}
     if (separation := number(values, "n_sep")) is not None:
@@ -243,4 +255,4 @@ def mat_export(filename, stream, defaults=None):
     test["signal_parameters"] = parameters
     if conditions:
         test["test_conditions"] = conditions
-    return header, False
+    return header, False, eis

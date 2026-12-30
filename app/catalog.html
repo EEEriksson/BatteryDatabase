@@ -98,6 +98,14 @@ td button{border:0;padding:0;background:none;text-align:left;justify-content:sta
 .tag{padding:3px 9px;border-radius:6px;color:#186d63;background:#e6f7f1;font-size:12px;font-weight:600}
 .tag.end{background:#fff1d9;color:#875314}
 .tag.sat{background:#fce5e5;color:#983434}
+.tag.inferred{background:var(--pale);color:#3954b8}
+.tag.completed{background:#edf1f6;color:#475971}
+.runActions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.runActions button{color:var(--blue);border:1px solid #d6defc;padding:0 10px;gap:6px;white-space:nowrap;font-size:13px}
+.runActions svg{width:16px}
+.runActions .editRun{color:var(--sub);border-color:var(--line)}
+.runActions button:hover{background:var(--pale)}
+#runFeedback:not(:empty){padding:12px 20px;color:#186d63;background:#edf9f5;border-top:1px solid var(--line)}
 td .tag+small{margin-top:5px}
 td button>span:last-child{min-width:0}
 .directoryName{color:var(--ink);font-weight:600;justify-content:flex-start}
@@ -117,6 +125,25 @@ dialog{padding:26px;width:min(510px,94vw);max-height:94dvh;color:inherit;overflo
 dialog::backdrop{background:#15213c60}
 dialog p{margin:8px 0 18px}
 dialog .close{border:none}
+#runEditor{width:min(670px,94vw);overflow-wrap:anywhere}
+#runEditor p{margin:4px 0 12px}
+#runEditor h3{font-size:16px}
+#runEditor small{display:block;font-size:13px}
+#runEditor section:not([hidden])+section{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+#editReload{margin-top:12px}
+#runEditor .row{flex-wrap:wrap;gap:8px}
+#runEditor .editLine{padding:9px 0;font-size:13px;font-variant-numeric:tabular-nums}
+#runEditor .editLine+.editLine{border-top:1px solid #edf0f5}
+#runEditor .editLine>div{flex:1;min-width:min(100%,190px)}
+#runEditor .editLine button{padding:4px 10px;min-height:32px;font-size:13px;color:var(--blue)}
+#runEditor .editLine small{font-size:12px}
+#runChanges,#runMeasurements{overflow:auto;max-height:34dvh;overscroll-behavior:contain}
+#runChanges{max-height:19dvh}
+#runMeasurements{margin-top:10px;padding:0 12px;border:1px solid var(--line);border-radius:8px}
+#runPaging{font-size:13px;color:var(--sub)}
+#runPaging button{padding:0 6px;min-height:30px}
+#editConfirm .row{margin-top:20px;justify-content:flex-end}
+#editConfirm>strong{display:block;margin-bottom:10px;font-size:16px}
 #detail{margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(570px,100%);border-radius:0;overflow-wrap:anywhere}
 #detail h2{margin-top:20px}
 #detail a,.file{justify-content:start;gap:14px;padding:14px;border:1px solid var(--line);border-radius:10px;margin:10px 0}
@@ -221,20 +248,23 @@ nav{height:60px;gap:16px;font-size:13px}.brand{font-size:0;gap:0}.brand svg{widt
 nav a:last-child{font-size:0;gap:0}
 #advanced{padding:14px}
 .criteria .term{flex-basis:100%}
-#crumbs{margin:18px 0 -10px}
+#crumbs{margin:18px 0 -10px;overflow-wrap:anywhere}
 .heading{margin:24px 0 18px}h1{font-size:24px}.heading p{display:none}.primary{padding:0 11px}
 .tools{padding:12px}.search{flex-basis:100%}.icon{margin-left:auto}
 #dates label{justify-content:space-between;width:100%}
 table,tbody{display:block}thead,td:last-child{display:none}
 tbody tr{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line);padding:10px 14px;gap:8px}
 td,td:first-child{padding:0;border:none;max-width:none;min-width:0}
+td:has(.runActions){grid-column:span 2}
 td:first-child{grid-column:span 2}td[data-label]:before{display:block;content:attr(data-label);font-size:12px;color:var(--sub);margin-bottom:3px}
 footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 }
+@media(max-width:400px){nav{gap:9px}.brand{display:none}}
 </style>
 <header><nav>
 <div class="brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="9" stroke="none" fill="#3954d6"/><path stroke="white" d="M7 17h5l3-8 4 16 3-8h5"/></svg>Cell Lab</div>
 <a href="#tests" id="nav-tests" aria-current="page">Tests</a>
+<a href="#runs" id="nav-runs">Test runs</a>
 <a href="#batteries" id="nav-batteries">Batteries</a>
 <a href="#providers" id="nav-providers">Providers</a>
 <a href="/docs" target="_blank" rel="noopener" aria-label="API docs">API docs <i data-icon="external"></i></a>
@@ -286,6 +316,7 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 </div>
 <div id="searchError" role="alert"></div>
 </form>
+<div id="runFeedback" role="status"></div>
 <div id="pickProgress" hidden><span role="status" id="pickMessage"></span><button id="cancelPicks">Cancel</button></div>
 <div id="selection" hidden>
   <div id="picks" aria-label="Selected tests"></div>
@@ -310,6 +341,44 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <h2></h2><p></p><button></button></div>
 <footer><span id="status" role="status">Loading…</span><div class="row"><button id="prev" aria-label="Previous page"><i data-icon="back"></i>Previous</button><button id="next" aria-label="Next page">Next<i data-icon="right"></i></button></div></footer>
 </article></main>
+<dialog id="runEditor" aria-labelledby="editorTitle" aria-describedby="editorInfo">
+  <div class="row"><h2 id="editorTitle">Edit run</h2><button class="close icon" id="editorClose" aria-label="Close run editor"><i data-icon="close"></i></button></div>
+  <p id="editorInfo"></p>
+  <div id="editProgress" role="status"></div>
+  <div id="editError" role="alert"></div>
+  <button id="editReload" hidden>Reload runs</button>
+  <div id="editOptions" hidden>
+    <section id="editChanges">
+      <h3>Manual changes</h3>
+      <div id="runChanges"></div>
+    </section>
+    <section>
+      <h3>Merge runs</h3>
+      <div id="runNeighbors"></div>
+    </section>
+    <section>
+      <div class="row">
+        <h3>Split run</h3>
+        <div class="row" id="runPaging">
+          <button id="editPrev" aria-label="Previous measurements"><i data-icon="back"></i></button>
+          <span id="editCount" role="status"></span>
+          <button id="editNext" aria-label="Next measurements"><i data-icon="right"></i></button>
+        </div>
+      </div>
+      <small id="splitHelp"></small>
+      <div id="runMeasurements"></div>
+    </section>
+  </div>
+  <div id="editConfirm" hidden>
+    <strong id="editPreview"></strong>
+    <p id="editDescription"></p>
+    <small>Changes are shared with everyone. Original files stay unchanged.</small>
+    <div class="row">
+      <button id="editBack" aria-describedby="editPreview editDescription">Back</button>
+      <button class="primary" id="editApply"></button>
+    </div>
+  </div>
+</dialog>
 <dialog id="detail" aria-labelledby="title"><div class="row"><strong id="detailKind">Test details</strong><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
 <h2 id="title"></h2><p id="info"></p><div id="links"></div>
 <section id="spectrum" aria-labelledby="plotTitle" hidden>
@@ -472,8 +541,22 @@ function providerPath(id){
 function batteryPath(id){
   return '#tests?battery_id='+id
 }
+function runsPath(id){
+  return '#runs?battery_id='+id
+}
 function runPath(t){
   return batteryPath(t.battery_id)+'&run_id='+t.run_id
+}
+function runBadge(status){
+  const [label,description]={
+    active:['Active','Recent measurements with no final state yet'],
+    completed:['Completed','A final-state file closed this run'],
+    inferred:['Inferred','The run ended without a final-state file']
+  }[status] || ['Unknown','']
+  const tag=el('span',label)
+  tag.className='tag '+status
+  tag.title=description
+  return tag
 }
 function voltage(item){
   return typeof item?.value==='number' ? item.value.toFixed(4)+' '+(item.unit ?? 'V') : value(item)
@@ -502,7 +585,7 @@ async function show(id) {
     $('links').replaceChildren()
     if(t.battery_id) $('links').append(link('Battery history',batteryPath(t.battery_id)))
     if(t.provider_id) $('links').append(link('Provider · '+t.provider_name,providerPath(t.provider_id)))
-    if(t.run_id) $('links').append(link('View run',runPath(t)))
+    if(t.run_id) $('links').append(link('View run',runPath(t)),runBadge(t.run_status))
     for(const kind of ['header','data']){
       const node=$(kind+'Link')
       node.href='/tests/'+id+'/files/'+kind
@@ -517,7 +600,7 @@ async function show(id) {
     const {attributes,family,age,project,...device}=h?.device ?? {}
     const {attributes:familyAttributes,...familyData}=typeof family==='object' && family ? family : {}
     if(typeof family==='string') device.family=family
-    if(t.run_id) fields('Final state',{run_ended_UTC:stamp(t.run_ended_at),open_circuit_voltage:t.run_end_voltage})
+    if(t.run_ended_at) fields('Final state',{run_ended_UTC:stamp(t.run_ended_at),open_circuit_voltage:t.run_end_voltage})
     fields(ending?'Record':'Test',{test_ID:id,operator:t.username,uploaded_UTC:stamp(t.created_at),schema_version:h?.schema_version,...test})
     fields('Instrument',h?.instrument ?? {model:t.instrument_name})
     fields('Battery',device)
@@ -578,23 +661,30 @@ function invalidateMatches(){
   cancelMatching()
 }
 $('cancelPicks').onclick=cancelMatching
-pickAll.onclick=async()=>{
-  if(picking || !matchesReady) return
+pickAll.onclick=()=>{if(matchesReady) loadMatches(query)}
+async function loadMatches(filters,runTitle){
+  if(picking) return
   const task=picking=new AbortController()
   refreshPicks()
-  matchMessage('Finding matching MAT measurements across all pages…')
+  matchMessage(runTitle ? 'Finding MAT measurements in this run…' : 'Finding matching MAT measurements across all pages…')
   try{
-    const matches=await nyquist.matchingTests(query,request,task.signal,n=>
+    const matches=await nyquist.matchingTests(filters,request,task.signal,n=>
       matchMessage('Found '+n.toLocaleString()+' MAT measurements so far…'))
     if(task!==picking) return
-    // Replace only after every page succeeds. A cancelled search leaves the previous selection intact.
-    if(matches.length){
+    if(!matches.length){
+      matchMessage(runTitle ? 'No MAT measurements found in this run. Refresh the list and try again.'
+        : 'No matching MAT measurements. The selection is unchanged.')
+      return
+    }
+    // Plot a run independently. Only Select all matches replaces the current selection.
+    if(runTitle) openComparison(matches.map(comparisonTest),runTitle)
+    else {
       picked=new Map(matches.map(t=>[t.pair_id,comparisonTest(t)]))
       pickOffset=0
-      matchMessage('')
-    }else matchMessage('No matching MAT measurements. The selection is unchanged.')
+    }
+    matchMessage('')
   }catch(error){
-    if(!task.signal.aborted) matchMessage('Selection unchanged. '+error.message)
+    if(!task.signal.aborted) matchMessage((runTitle?'Unable to plot run. ':'Selection unchanged. ')+error.message)
   }finally{
     if(task===picking){
       picking=null
@@ -605,6 +695,7 @@ pickAll.onclick=async()=>{
 }
 function refreshPicks(){
   const count=picked.size
+  for(const button of $('results').querySelectorAll('.runActions button')) button.disabled=!!picking
   pickAll.hidden=pageName!=='tests'
   pickAll.disabled=!matchesReady || !!picking
   $('selection').hidden=!count || pageName!=='tests'
@@ -653,15 +744,17 @@ function selectTests(tests,checked){
 pickPage.onchange=()=>selectTests(pagePicks.values(),pickPage.checked)
 $('clearPicks').onclick=()=>{cancelMatching();picked.clear();refreshPicks()}
 $('compare').onclick=()=>{
-  if(picked.size<2) return
+  if(picked.size>=2) openComparison([...picked.values()],'Compare battery tests')
+}
+function openComparison(tests,title){
   ++selected
   const detail=$('detail')
   delete detail.dataset.testId
-  $('title').textContent='Compare battery tests'
+  $('title').textContent=title
   detail.classList.add('comparing')
   detail.showModal()
   detail.scrollTop=0
-  nyquist.compare([...picked.values()],request)
+  nyquist.compare(tests,request)
 }
 function addRow(t){
   const row=$('results').insertRow()
@@ -718,6 +811,183 @@ function addRow(t){
   row.insertCell().append(icon('right'))
 }
 
+function runDuration(run){
+  if(!run.started_at || !run.finished_at) return '—'
+  const seconds=Math.round((Date.parse(run.finished_at)-Date.parse(run.started_at))/1000)
+  if(!(seconds>0)) return '—'
+  const h=Math.floor(seconds/3600), m=Math.floor(seconds/60)%60, s=seconds%60
+  return [h && h+'h',m && m+'m',s && s+'s'].filter(Boolean).join(' ')
+}
+function editLine(list,title,description,action,onClick){
+  const row=el('div'), label=el('div')
+  row.className='row editLine'
+  label.id=list.id+'Item'+list.childElementCount
+  label.append(el('strong',title),el('small',description))
+  row.append(label)
+  list.append(row)
+  if(!action) return
+  const button=el('button',action)
+  button.setAttribute('aria-describedby',label.id)
+  button.onclick=()=>onClick(button)
+  row.append(button)
+}
+function editRun(run){
+  const dialog=$('runEditor'), options=$('editOptions'), confirm=$('editConfirm')
+  const session=new AbortController(), limit=20, routeAtOpen=routeRevision
+  const active=()=>dialog.open && !session.signal.aborted && routeRevision===routeAtOpen
+  const count=n=>countLabel(n,'measurement','measurements')
+  let version, saving=false
+  dialog.onclose=()=>session.abort()
+  dialog.oncancel=e=>{if(saving) e.preventDefault()}
+  $('editorClose').disabled=false
+  const identity=[run.device_label,run.tester_id,run.channel_number!=null?'Channel '+run.channel_number:''].filter(Boolean).join(' · ')
+  $('editorInfo').textContent=identity
+  $('editError').textContent=''
+  $('editReload').hidden=true
+  $('editReload').onclick=()=>{dialog.close();loadPage(offset)}
+  dialog.showModal()
+  load(0)
+
+  function failure(error){
+    options.hidden=confirm.hidden=true
+    $('editProgress').textContent=''
+    $('editError').textContent=error.status===409 ? 'The run changed. Reload the list and review the current measurements.'
+      : error.message
+    $('editReload').hidden=false
+    $('editorClose').disabled=false
+    $('editReload').focus()
+  }
+  async function load(start){
+    options.hidden=confirm.hidden=true
+    $('editProgress').textContent='Loading measurements…'
+    try{
+      const page=await request('/runs/'+run.run_id+'/editor?offset='+start+'&limit='+limit,{signal:session.signal})
+      if(!active()) return
+      if(version!=null && version!==page.version) return failure({status:409})
+      version=page.version
+      $('editProgress').textContent=''
+      const total=page.measurement_count
+      $('editorInfo').textContent=identity+' · '+stamp(page.started_at)+' UTC · '+count(total)
+      const corrections=$('runChanges'), neighbors=$('runNeighbors'), measurements=$('runMeasurements')
+      corrections.replaceChildren()
+      neighbors.replaceChildren()
+      measurements.replaceChildren()
+      $('editChanges').hidden=!page.corrections.length
+      for(const change of page.corrections){
+        const when=stamp(change.measured_at)+' UTC'
+        const name=change.action==='split'?'Split':'Merge'
+        editLine(corrections,name+' · '+when,change.experiment_name,'Restore automatic',button=>
+          review(button,'reset',change.pair_id,'Restore automatic grouping',
+            'Remove the manual '+change.action+' at '+when+'?',
+            'The automatic rules will apply at this point. Other manual changes will stay in place.',
+            'Automatic grouping restored at '+when+'.'))
+      }
+      for(const direction of ['previous','next']){
+        const other=page[direction]
+        if(!other) continue
+        const when=stamp(other.started_at)+' UTC'
+        editLine(neighbors,when,count(other.measurement_count),'Merge with '+direction+' run',button=>
+          review(button,'merge',other.run_id,'Merge runs',
+            'Merge with the '+direction+' run starting at '+when+'?',
+            'The combined run will contain '+count(total+other.measurement_count)+'.',
+            'Runs merged. To restore automatic grouping, edit the combined run.'))
+      }
+      if(!neighbors.childElementCount) neighbors.append(el('small',
+        'No runs available to merge. Runs must be consecutive on the same battery, tester and channel with no final state between them.'))
+      $('runPaging').hidden=total<=limit
+      $('editCount').textContent=(start+1)+'–'+(start+page.measurements.length)+' of '+total
+      $('editPrev').disabled=!start
+      $('editNext').disabled=!page.has_more
+      $('editPrev').onclick=()=>load(start-limit)
+      $('editNext').onclick=()=>load(start+limit)
+      $('splitHelp').textContent=total<2?'Splitting requires at least two measurements.'
+        :'Choose the first measurement of the new run. Times are in UTC, oldest first.'
+      for(const measurement of page.measurements){
+        const {position,measured_at,experiment_name,pair_id}=measurement
+        const when=stamp(measured_at)+' UTC'
+        const title='#'+position+' · '+when+(measurement.correction?' · Manual '+measurement.correction:'')
+        editLine(measurements,title,experiment_name,position>1?'Split before':null,button=>
+          review(button,'split',pair_id,'Split run','Split before measurement #'+position+' at '+when+'?',
+            'The earlier run will contain '+count(position-1)+'. The new run will start with '+experiment_name+
+            ' and contain '+count(total-position+1)+'.',
+            'Run split. To restore automatic grouping, edit the later run.'))
+      }
+      options.hidden=false
+      measurements.scrollTop=0
+      if(total>limit) ($('editNext').disabled?$('editPrev'):$('editNext')).focus()
+    }catch(error){if(active()) failure(error)}
+  }
+  function review(button,action,target,label,preview,description,success){
+    const scroll=dialog.scrollTop
+    options.hidden=true
+    confirm.hidden=false
+    $('editPreview').textContent=preview
+    $('editDescription').textContent=description
+    $('editApply').textContent=label
+    $('editBack').onclick=()=>{
+      confirm.hidden=true
+      options.hidden=false
+      dialog.scrollTop=scroll
+      button.focus()
+    }
+    $('editBack').focus()
+    $('editApply').onclick=async()=>{
+      if(saving || !active()) return
+      saving=true
+      $('editorClose').disabled=confirm.hidden=true
+      $('editProgress').textContent='Saving change…'
+      try{
+        await request('/runs/'+run.run_id+'/edits',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({version,action,target_id:target})
+        })
+        if(!active()) return
+        dialog.close()
+        loadPage(offset,success)
+      }catch(error){if(active()) failure(error)}
+      finally{saving=false}
+    }
+  }
+}
+function addRunRow(run){
+  const row=$('results').insertRow(), path=runPath(run)
+  row.onclick=()=>{location.hash=path}
+  const name=link(run.device_label,path,'directoryName')
+  const identity=run.device_label+' · '+stamp(run.started_at)+' UTC'
+  name.title='View run · '+identity
+  cell(row,'Battery',name,run.provider_name)
+  const channel=run.channel_number!=null ? 'Channel '+run.channel_number : ''
+  cell(row,'Instrument',run.tester_id || run.instrument_name,
+    [run.tester_id && run.instrument_name,channel].filter(Boolean).join(' · '))
+  cell(row,'Started (UTC)',...stamp(run.started_at).split(' '))
+  cell(row,'Duration',runDuration(run))
+  cell(row,'Measurements',run.measurement_count,
+    run.plottable_count<run.measurement_count ? run.plottable_count+' MAT' : '')
+  cell(row,'Status',runBadge(run.status),run.correction_count?
+    countLabel(run.correction_count,'manual change','manual changes'):'')
+  const action=el('div')
+  action.className='runActions'
+  row.insertCell().append(action)
+  if(run.plottable_count){
+    const plot=el('button')
+    plot.className='plotRun'
+    plot.append(icon('compare'),'Plot run')
+    plot.title='Plot all MAT measurements · '+identity
+    plot.onclick=e=>{
+      e.stopPropagation()
+      const filters=new URLSearchParams({battery_id:run.battery_id,run_id:run.run_id})
+      loadMatches(filters,'Test run · '+identity)
+    }
+    action.append(plot)
+  }else action.append(el('small','No MAT files'))
+  const edit=el('button','Edit run')
+  edit.className='editRun'
+  edit.title='Edit run · '+identity
+  edit.setAttribute('aria-haspopup','dialog')
+  edit.onclick=e=>{e.stopPropagation();if(!picking) editRun(run)}
+  action.append(edit)
+  row.insertCell().append(icon('right'))
+}
 function addDirectoryRow(item){
   const row=$('results').insertRow()
   const provider=pageName==='providers'
@@ -735,7 +1005,12 @@ function addDirectoryRow(item){
     cell(row,'Family',item.family,item.model)
     cell(row,'Batch',item.batch,item.production_date)
   }
-  cell(row,'Measurements',item.measurement_count)
+  const measurements=cell(row,'Measurements',item.measurement_count)
+  if(!provider && item.measurement_count){
+    const shortcut=el('small')
+    shortcut.append(link('Test runs',runsPath(item.battery_id),'entityLink'))
+    measurements.append(shortcut)
+  }
   cell(row,'Run endings',item.run_end_count)
   cell(row,'Last seen (UTC)',...stamp(item.last_seen).split(' '))
   row.insertCell().append(icon('right'))
@@ -761,6 +1036,13 @@ const pages={
       customer:'Customer',instrument:'Instrument',tester:'Tester ID',channel:'Channel',type:'Test type',
       procedure:'Procedure',project:'Test project',operator:'Operator',location:'Location',
       description:'Description',comment:'Comment',file:'Filename'}
+  },
+  runs:{
+    title:'Test runs',singular:'test run',plural:'test runs',
+    placeholder:'Find runs by battery, tester or status',
+    help:'Try tester:CC1 AND status:inferred. Status can be active, completed or inferred.',
+    columns:['Battery','Instrument','Started (UTC)','Duration','Measurements','Status',''],
+    fields:{...commonFields,battery:'Battery',instrument:'Instrument',tester:'Tester ID',channel:'Channel',status:'Status'}
   },
   batteries:{
     title:'Batteries',singular:'battery',plural:'batteries',
@@ -809,12 +1091,13 @@ async function route(){
   const current=++routeRevision
   ++selected
   $('detail').close()
+  $('runEditor').close()
   const [name,params]=location.hash.slice(1).split('?')
   pageName=Object.hasOwn(pages,name) ? name : 'tests'
   const page=pages[pageName]
   const requested=new URLSearchParams(params)
   scope=new URLSearchParams()
-  const allowed=pageName==='batteries'?['provider_id','unassigned']:pageName==='tests'?['battery_id','run_id']:[]
+  const allowed={batteries:['provider_id','unassigned'],tests:['battery_id','run_id'],runs:['battery_id'],providers:[]}[pageName]
   for(const key of allowed) if(requested.get(key)) scope.set(key,requested.get(key))
   for(const key in pages){
     const tab=$('nav-'+key)
@@ -860,8 +1143,14 @@ async function route(){
       if(current!==routeRevision) return
       crumb('Providers','#providers')
       crumb(battery.provider_name || 'Unknown provider',providerPath(battery.provider_id))
-      if(scope.has('run_id')) crumb(battery.device_label,batteryPath(battery.battery_id))
+      if(pageName==='runs' || scope.has('run_id')) crumb(battery.device_label,batteryPath(battery.battery_id))
+      if(pageName==='runs'){
+        $('crumbs').append(el('span','Test runs'))
+        return
+      }
+      if(scope.has('run_id')) crumb('Test runs',runsPath(battery.battery_id))
       $('crumbs').append(el('span',scope.has('run_id')?'Run':'Battery history'))
+      if(!scope.has('run_id')) $('crumbs').append('·',link('Test runs',runsPath(battery.battery_id)))
       $('pageTitle').textContent=battery.device_label
       $('subtitle').textContent=[battery.model,battery.family,battery.batch && 'Batch '+battery.batch,
         battery.internal_serial && 'Serial '+battery.internal_serial,
@@ -871,8 +1160,9 @@ async function route(){
     if(current===routeRevision) $('subtitle').textContent=error.message
   }
 }
-async function loadPage(startAt) {
+async function loadPage(startAt,feedback='') {
   invalidateMatches()
+  $('runFeedback').textContent=feedback
   const current=++revision, page=pages[pageName]
   $('prev').disabled=$('next').disabled=true
   $('status').textContent='Loading…'
@@ -884,14 +1174,20 @@ async function loadPage(startAt) {
     $('results').replaceChildren()
     $('empty').hidden=true
     const items=response[pageName]
+    if(feedback && !items.length && startAt) return loadPage(startAt-size,feedback)
     pagePicks.clear()
-    items.forEach(pageName==='tests'?addRow:addDirectoryRow)
+    if(pageName==='runs'){
+      $('subtitle').textContent='Runs group measurements by battery, tester and channel. A gap over '+
+        countLabel(response.inactivity_minutes,'minute','minutes')+' starts a new run.'
+    }
+    items.forEach(pageName==='tests'?addRow:pageName==='runs'?addRunRow:addDirectoryRow)
     matchesReady=pageName==='tests' && (pagePicks.size>0 || startAt>0 || response.has_more)
     refreshPicks()
     const n=items.length
     if(!n) {
       if(query.size>scope.size || startAt) empty('No matching '+page.plural,'Try a different search or filter.','Clear filters',()=>$('filters').reset())
       else if(scope.size) empty('No records in this view','Browse all '+page.plural+' to see other results.','Show all',()=>{location.hash=pageName})
+      else if(pageName==='runs') empty('No test runs yet','Runs appear when measurements include a battery, tester and start time.','Browse tests',()=>{location.hash='tests'})
       else empty('No '+page.plural+' yet','Choose MAT files or a JSON header and its measurement file.','Upload test',()=>$('add').click())
     }
     $('status').textContent=n && (startAt || response.has_more) ? (startAt+1)+'–'+(startAt+n)+' '+page.plural : countLabel(n,page.singular,page.plural)

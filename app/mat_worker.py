@@ -10,7 +10,7 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from app.impedance import extract_impedance, valid_spectrum
+from app.impedance import extract_impedance, spectrum_from_eis, valid_spectrum
 from app.upload_limits import MAX_DATA_BYTES, MAX_METADATA_BYTES
 
 
@@ -94,11 +94,19 @@ def _request(stream, operation):
 
 
 def parse_mat(filename, stream, defaults=None):
+    header, run_end, _ = parse_mat_with_spectrum(filename, stream, defaults)
+    return header, run_end
+
+
+def parse_mat_with_spectrum(filename, stream, defaults=None):
+    """Accept the original two-field worker response as a cache miss during upgrades."""
     reply = _request(stream, [filename, defaults])
     header = reply.get("header")
     if (isinstance(header, dict) and isinstance(reply.get("is_run_end"), bool)
             and all(isinstance(header.get(k), dict) for k in ("instrument", "device", "test"))):
-        return header, reply["is_run_end"]
+        run_end = reply["is_run_end"]
+        spectrum = reply.get("spectrum")
+        return header, run_end, spectrum if not run_end and valid_spectrum(spectrum) else None
     raise MatWorkerError(_UNAVAILABLE)
 
 
@@ -111,7 +119,7 @@ def read_impedance(stream):
 
 
 def _parse(source, length):
-    from app.mat_header import mat_export
+    from app.mat_header import mat_export_with_eis
 
     try:
         line = source.readline(min(length, MAX_METADATA_BYTES))
@@ -131,10 +139,21 @@ def _parse(source, length):
         if not isinstance(operation, list) or len(operation) != 2:
             raise ValueError("Invalid MAT operation")
         filename, defaults = operation
-        header, run_end = mat_export(filename, BytesIO(data), defaults)
-        reply = json.dumps({"header": header, "is_run_end": run_end}, allow_nan=False).encode()
+        header, run_end, eis = mat_export_with_eis(filename, BytesIO(data), defaults)
+        result = {"header": header, "is_run_end": run_end}
+        reply = json.dumps(result, allow_nan=False).encode()
         if len(reply) > MAX_METADATA_BYTES:
             raise ValueError("Generated MAT header is too large")
+        # A spectrum is optional. Invalid chart data or a full reply must
+        # never prevent a valid header and the original MAT from being stored.
+        if not run_end and "EIS" in eis:
+            try:
+                result["spectrum"] = spectrum_from_eis(eis)
+                combined = json.dumps(result, allow_nan=False, separators=(",", ":")).encode()
+                if len(combined) <= MAX_METADATA_BYTES:
+                    return combined
+            except (TypeError, ValueError, OverflowError, FloatingPointError):
+                pass
         return reply
     except ValueError as exc:
         return json.dumps({"error": str(exc)[:512]}).encode()

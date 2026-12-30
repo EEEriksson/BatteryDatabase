@@ -30,6 +30,7 @@ class InstrumentUploadTests(unittest.TestCase):
         session = MagicMock()
         session.cursor = conn.cursor
         tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, SPECTRUM_CACHE_DIR=str(Path(tmp) / "cache")))
         self.enterContext(patch.object(main, "UPLOAD_DIR", Path(tmp)))
         self.enterContext(patch.object(database, "get_db_connection", return_value=session))
 
@@ -142,12 +143,13 @@ class InstrumentUploadTests(unittest.TestCase):
         self.assertEqual(sense["provider_name"], "Uppsala")
         self.assertEqual(clarity["provider_name"], "Samsung SDI")
         # Source values are signed. Only the plot negates the imaginary axis.
-        spectrum = main.impedance(sense["pair_id"])
+        with patch.object(main, "read_impedance", side_effect=AssertionError("cache miss")):
+            spectrum = main.impedance(sense["pair_id"])
+            other = main.impedance(clarity["pair_id"])
         self.assertEqual(len(spectrum["real"]), 784)
         self.assertAlmostEqual(spectrum["frequency_hz"][0], 0.025)
         self.assertAlmostEqual(spectrum["real"][0], 57.6684898331)
         self.assertAlmostEqual(spectrum["imag"][0], -15.0347327808)
-        other = main.impedance(clarity["pair_id"])
         self.assertEqual(len(other["imag"]), 645)
         self.assertLess(min(other["imag"]), 0)
         self.assertGreater(max(other["imag"]), 0)
@@ -156,7 +158,8 @@ class InstrumentUploadTests(unittest.TestCase):
         self.assertEqual(sense["internal_serial"], "LD17")
         for row, amps in ((sense, 0.0026273), (clarity, 2)):
             self.assertIs(row["saturated"], False)
-            self.assertIsNone(row["run_id"])
+            self.assertEqual(row["run_id"], row["pair_id"])
+            self.assertIsNone(row["run_ended_at"])
             params = row["header"]["test"]["signal_parameters"]
             self.assertEqual(params["test_current_peak"], {"value": amps, "unit": "A"})
         self.assertEqual(marker["record_kind"], "run_end")
@@ -437,7 +440,8 @@ class InstrumentUploadTests(unittest.TestCase):
         first_end = record(10, end=True)
         second = record(12)
         for unrelated in (record(26), record(9, tester="CC2"), record(9, channel=3)):
-            self.assertIsNone(main.test_detail(unrelated)["run_id"])
+            self.assertEqual(main.test_detail(unrelated)["run_id"], unrelated)
+            self.assertIsNone(main.test_detail(unrelated)["run_end_voltage"])
         self.assertEqual(main.test_detail(first)["run_id"], first_end)
         self.assertEqual(main.test_detail(second)["run_id"], second_end)
         self.assertEqual(main.test_detail(second)["run_end_voltage"], {"value": 2.84, "unit": "V"})
