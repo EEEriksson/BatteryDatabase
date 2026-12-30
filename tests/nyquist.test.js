@@ -1,7 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
-  project, navigate, range, gesture, selection, boxRange, prepareSpectra, spectrumBounds, readSpectra
+  project, navigate, range, gesture, selection, boxRange, prepareSpectra, spectrumBounds,
+  matchingTests, readSpectra, spectrumCache, stopLoading, visiblePoints
 } = require('../app/nyquist.js')
 
 const frame = {left:64, top:13, w:600, h:300}
@@ -98,6 +99,7 @@ test('box zoom supports reverse drags, negative values and dragging outside the 
 const tests = ['a','b','c'].map(pair_id=>({pair_id,experiment_name:pair_id+'.mat'}))
 const small = {real:[.04,.02],imag:[-.005,.01],frequency_hz:[100,1]}
 const large = {real:[5],imag:[-3],frequency_hz:null}
+const samples = s => Array.from({length:s.length},(_,i)=>s.point(i))
 
 test('comparison keeps traces in selection order with a shared scale and distinct colors', () => {
   const {unit,series} = prepareSpectra([
@@ -106,12 +108,12 @@ test('comparison keeps traces in selection order with a shared scale and distinc
   ],true)
   assert.equal(unit,'Ω')
   assert.equal(series.length,2)
-  assert.deepEqual(series[0].points.map(p=>[p.x,p.y,p.freq]),[[.04,.005,100],[.02,-.01,1]])
-  assert.deepEqual(series[1].points.map(p=>[p.x,p.y]),[[5,3]])
+  assert.deepEqual(samples(series[0]).map(p=>[p.x,p.y,p.freq]),[[.04,.005,100],[.02,-.01,1]])
+  assert.deepEqual(samples(series[1]).map(p=>[p.x,p.y]),[[5,3]])
   assert.notEqual(series[0].color,series[1].color)
   for(const trace of series){
     assert.ok(trace.color)
-    assert.ok(trace.points.every(p=>p.color===trace.color))
+    assert.ok(samples(trace).every(p=>p.color===trace.color))
   }
 })
 
@@ -122,10 +124,30 @@ test('sub-ohm comparisons use milliohms and single-test plots retain their frequ
   ]
   const {unit,series} = prepareSpectra(entries,true)
   assert.equal(unit,'mΩ')
-  assert.deepEqual(series.map(s=>s.points.map(p=>[p.x,p.y])),[[[40,5],[20,-10]],[[15,8]]])
-  const {points} = prepareSpectra([entries[0]],false).series[0]
+  assert.deepEqual(series.map(s=>samples(s).map(p=>[p.x,p.y])),[[[40,5],[20,-10]],[[15,8]]])
+  const points = samples(prepareSpectra([entries[0]],false).series[0])
   assert.notEqual(points[0].color,points[1].color)
   assert.deepEqual(points.map(p=>[p.x,p.y,p.freq]),[[40,5,100],[20,-10,1]])
+})
+
+test('visible trace offsets, bounds and point readouts track curves toggled in a large comparison', () => {
+  const data = {real:Array(1000).fill(2),imag:Array(1000).fill(-3),frequency_hz:null}
+  const {series} = prepareSpectra(Array.from({length:1000},(_,index)=>({
+    test:tests[0], index, data:index===500 ? small : data
+  })),true)
+  let visible = visiblePoints(series)
+  assert.equal(visible.length,999002)
+  assert.equal(visible.at(499999).sample,1000)
+  assert.equal(visible.at(500000).freq,100)
+  assert.equal(visible.at(500001).y,-.01)
+  assert.equal(visible.traceAt(500002),series[501])
+  assert.equal(visible.at(999001).trace,series.at(-1))
+  const active = [series[500],series.at(-1)]
+  visible = visiblePoints(active)
+  assert.equal(visible.length,1002)
+  assert.equal(visible.at(1).freq,1)
+  assert.equal(visible.at(2).trace,series.at(-1))
+  assert.deepEqual(spectrumBounds(active.flatMap(s=>s.extremes)),spectrumBounds(active.flatMap(samples)))
 })
 
 test('fit covers all visible points with padding and can isolate a single point', () => {
@@ -141,37 +163,135 @@ test('fit covers all visible points with padding and can isolate a single point'
   for(const span of [one.dx,one.dy]) assert.ok(span>0 && Number.isFinite(span))
 })
 
-test('the isolated reader gets one request at a time and a failed file keeps its original index', async () => {
+const matches = Array.from({length:109},(_,i)=>({
+  pair_id:String(i).padStart(3,'0'), measured_at:new Date(i*1000).toISOString()
+}))
+
+test('all matching measurements are selected across pages using the same filters and a new cursor', async () => {
+  const filters = new URLSearchParams({q:'tester:CC1 OR tester:SB3a',battery_id:'cell',start_voltage_gte:'3.5',
+    start_voltage_lte:'3.6',end_voltage_lt:'3.4',saturated:'false',measured_from:'2026-01-01T00:00:00Z'})
+  const original = filters.toString()
   const {signal} = new AbortController()
-  const calls = []
+  const progress = []
+  async function request(url,options){
+    const {pathname,searchParams} = new URL(url,'http://localhost')
+    assert.equal(pathname,'/tests')
+    assert.equal(options.signal,signal)
+    assert.equal(searchParams.get('comparison_only'),'true')
+    assert.equal(searchParams.get('limit'),'100')
+    assert.equal(searchParams.has('offset'),false)
+    for (const [k,v] of filters) assert.equal(searchParams.get(k),v)
+    const start = progress.at(-1) || 0
+    assert.equal(searchParams.get('after_id'),start ? matches[start-1].pair_id : null)
+    return {tests:matches.slice(start,start+100),has_more:start+100<matches.length}
+  }
+  const selected = await matchingTests(filters,request,signal,n=>progress.push(n))
+  assert.deepEqual(progress,[100,109])
+  assert.deepEqual(selected,[...matches].reverse())
+  assert.equal(filters.toString(),original)
+})
+
+test('selection refuses stalled cursors and discards a late page after cancellation', async () => {
+  const controller = new AbortController()
+  let calls = 0
+  const stale = async ()=>{
+    assert.ok(++calls<=2)
+    return {tests:matches.slice(0,1),has_more:true}
+  }
+  await assert.rejects(matchingTests({},stale,controller.signal,()=>{}),/advance/)
+  const late = async ()=>{
+    controller.abort()
+    return {tests:matches,has_more:false}
+  }
+  await assert.rejects(matchingTests({},late,controller.signal,assert.fail),{name:'AbortError'})
+})
+
+function batchIDs(url){
+  const {pathname,searchParams} = new URL(url,'http://localhost')
+  assert.equal(pathname,'/spectra')
+  return searchParams.getAll('pair_id')
+}
+
+test('comparison reads at most eight tests per request serially, preserving per-file failures', async () => {
+  const {signal} = new AbortController()
+  const selection = matches.slice(0,17), calls = [], progress = []
   let active=0, peak=0
   async function request(url,options){
-    calls.push([url,options.signal===signal])
+    assert.equal(options.signal,signal)
+    const ids=batchIDs(url)
+    calls.push(ids)
     peak=Math.max(peak,++active)
     await Promise.resolve()
     active--
-    if(url==='/tests/b/impedance') throw Error('Unsupported file')
-    return url==='/tests/a/impedance' ? small : large
+    return {spectra:ids.map(pair_id=>pair_id==='009' ? {pair_id,error:'Unsupported file'} : {pair_id,data:small})}
   }
-  const {entries,failures} = await readSpectra(tests,request,signal,()=>{})
-  assert.deepEqual(calls,tests.map(t=>['/tests/'+t.pair_id+'/impedance',true]))
+  const {entries,failures,stopped} = await readSpectra(selection,request,signal,(n,total)=>progress.push([n,total]))
+  assert.equal(stopped,'')
+  assert.deepEqual(calls.map(ids=>ids.length),[8,8,1])
+  assert.deepEqual(calls.flat(),selection.map(t=>t.pair_id))
   assert.equal(peak,1)
-  assert.deepEqual(entries.map(e=>[e.index,e.test,e.data]),[[0,tests[0],small],[2,tests[2],large]])
-  assert.deepEqual(failures.map(e=>[e.index,e.test]),[[1,tests[1]]])
+  assert.deepEqual(progress,[[0,17],[8,17],[16,17],[17,17]])
+  assert.deepEqual(entries.map(e=>e.test),selection.filter((_,i)=>i!==9))
+  assert.deepEqual(failures,[{index:9,test:selection[9],message:'Unsupported file'}])
 })
 
 test('canceling a comparison stops subsequent MAT reads', async () => {
   const controller = new AbortController()
-  const calls = []
-  async function request(url){
-    calls.push(url)
+  let calls = 0
+  async function request(){
+    calls++
     controller.abort()
     throw controller.signal.reason
   }
-  try {
-    await readSpectra(tests,request,controller.signal,()=>{})
-  } catch(error) {
-    assert.equal(error.name,'AbortError')
+  await assert.rejects(readSpectra(matches,request,controller.signal,()=>{}),{name:'AbortError'})
+  assert.equal(calls,1)
+})
+
+for(const reason of ['Stop loading','Server busy']){
+  test(reason+' retains completed spectra and sends no further requests', async () => {
+    const controller = new AbortController()
+    let calls=0
+    async function request(url){
+      if(++calls===2){
+        if(reason==='Server busy') throw Object.assign(Error(reason),{status:429})
+        controller.abort(stopLoading)
+      }
+      return {spectra:batchIDs(url).map(pair_id=>({pair_id,data:large}))}
+    }
+    const {entries,failures,stopped} = await readSpectra(matches,request,controller.signal,()=>{})
+    assert.equal(calls,2)
+    assert.deepEqual(entries.map(e=>e.test),matches.slice(0,8))
+    assert.deepEqual(failures,[])
+    assert.ok(stopped)
+  })
+}
+
+test('single-test reads populate the browser cache and mixed hits retain selection order', async () => {
+  const cache=spectrumCache(), {signal}=new AbortController(), calls=[]
+  async function request(url){
+    calls.push(url)
+    if(url==='/tests/b/impedance') return large
+    return {spectra:batchIDs(url).map(pair_id=>({pair_id,data:small}))}
   }
-  assert.deepEqual(calls,['/tests/a/impedance'])
+  await readSpectra([tests[1]],request,signal,()=>{},cache)
+  for(let i=0;i<2;i++){
+    const {entries} = await readSpectra(tests,request,signal,()=>{},cache)
+    assert.deepEqual(entries.map(e=>[e.index,e.test,e.data]),[[0,tests[0],small],[1,tests[1],large],[2,tests[2],small]])
+  }
+  assert.deepEqual(calls,['/tests/b/impedance','/spectra?pair_id=a&pair_id=c'])
+})
+
+test('cache eviction respects both point and file budgets and prioritizes recently used files', () => {
+  const cache=spectrumCache(3,2)
+  cache.set('a',large)
+  cache.set('b',large)
+  assert.equal(cache.get('a'),large)
+  cache.set('c',large)
+  assert.equal(cache.get('b'),undefined)
+  assert.equal(cache.get('a'),large)
+  cache.set('a',small)
+  assert.equal(cache.get('c'),large)
+  cache.set('c',small)
+  assert.equal(cache.get('a'),undefined)
+  assert.equal(cache.get('c'),small)
 })

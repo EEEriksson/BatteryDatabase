@@ -66,7 +66,14 @@ article,dialog{background:white;border:1px solid var(--line);border-radius:15px;
 #searchError:empty{display:none}
 #compare:not(:disabled){background:var(--blue);color:white;border-color:var(--blue)}
 #compare:not(:disabled):hover{background:#293fb6}
+#pickAll{color:var(--blue)}
+#pickProgress{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#f6f8ff;padding:10px 20px;border-top:1px solid var(--line)}
+#pickProgress button,#stopPlot{min-height:32px;font-size:13px}
+#pickMessage{color:var(--sub)}
 #selection{display:flex;align-items:center;gap:12px;padding:10px 20px;background:#f6f8ff;border-top:1px solid var(--line)}
+#pickNav,#legendNav{display:flex;align-items:center;gap:6px;color:var(--sub);font-variant-numeric:tabular-nums;font-size:13px}
+#legendNav{margin-top:8px}
+#legendNav button{min-height:28px;padding:0 6px}
 #picks{flex:1;display:flex;flex-wrap:wrap;gap:6px;max-height:110px;overflow:auto;min-width:0}
 #selection button{min-height:30px;font-size:13px;padding:3px 8px;gap:6px}
 #picks button{max-width:100%;font-weight:500;color:#2b4091;border-color:#d6defc}
@@ -208,6 +215,8 @@ pre{white-space:pre-wrap;padding:14px;background:#f6f8fb;border-radius:10px}
 [hidden]{display:none!important}
 @media(max-width:900px){.search{flex:1;min-width:220px}td,th{padding:12px 8px}.wave{display:none}}
 @media(max-width:740px){
+#selection{flex-wrap:wrap}
+#picks{flex-basis:100%}
 nav{height:60px;gap:16px;font-size:13px}.brand{font-size:0;gap:0}.brand svg{width:30px}
 nav a:last-child{font-size:0;gap:0}
 #advanced{padding:14px}
@@ -238,6 +247,7 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <form id="filters">
 <div class="tools">
 <label class="search"><i data-icon="search"></i><input aria-label="Search records" name="q" type="search" maxlength="1000" placeholder="Search tests, batteries or projects"></label>
+<button id="pickAll" type="button" disabled title="Replace the selection with matching MAT measurements across all pages"><i data-icon="checks"></i>Select all matches</button>
 <button id="compare" type="button" disabled title="Select two or more MAT measurements to compare"><i data-icon="compare"></i><span>Compare</span></button>
 <button id="toggle" type="button" aria-expanded="false" aria-controls="advanced"><i data-icon="filter"></i><span>Filters</span></button>
 <button class="icon" aria-label="Refresh" title="Refresh"><i data-icon="refresh"></i></button>
@@ -276,7 +286,16 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 </div>
 <div id="searchError" role="alert"></div>
 </form>
-<div id="selection" hidden><div id="picks" aria-label="Selected tests"></div><button id="clearPicks">Clear selection</button></div>
+<div id="pickProgress" hidden><span role="status" id="pickMessage"></span><button id="cancelPicks">Cancel</button></div>
+<div id="selection" hidden>
+  <div id="picks" aria-label="Selected tests"></div>
+  <div id="pickNav" hidden>
+    <button id="picksPrev" aria-label="Previous selected tests"><i data-icon="back"></i></button>
+    <span id="pickCount"></span>
+    <button id="picksNext" aria-label="Next selected tests"><i data-icon="right"></i></button>
+  </div>
+  <button id="clearPicks">Clear selection</button>
+</div>
 <table id="list" aria-label="Battery tests"><thead><tr id="columns"></tr></thead><tbody id="results"></tbody></table>
 <div id="empty" hidden>
 <svg viewBox="0 0 180 126" aria-hidden="true">
@@ -296,6 +315,7 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <section id="spectrum" aria-labelledby="plotTitle" hidden>
   <div class="row">
     <div><h3 id="plotTitle">Nyquist diagram</h3><small><span id="plotStatus" role="status"></span><span id="scaleNotice" hidden> · Independent scales</span></small></div>
+    <button id="stopPlot" hidden>Stop loading</button>
     <div id="plotTools" hidden>
       <button id="zoomOut" aria-label="Zoom out" title="Zoom out (−)">−</button>
       <button id="zoomIn" aria-label="Zoom in at selected point" title="Zoom in at selected point (+)">+</button>
@@ -305,6 +325,11 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
     </div>
   </div>
   <div id="plotIssues" role="status"></div>
+  <div id="legendNav" hidden>
+    <button id="legendPrev" aria-label="Previous legend entries"><i data-icon="back"></i></button>
+    <span id="legendCount"></span>
+    <button id="legendNext" aria-label="Next legend entries"><i data-icon="right"></i></button>
+  </div>
   <div id="plotLegend" role="group" aria-label="Visible tests" hidden></div>
   <div id="plotBody" hidden>
     <form id="axisForm" hidden>
@@ -380,6 +405,7 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <script>
 const $ = id => document.getElementById(id)
 const paths = {
+  checks:'M2 7l2 2 4-5M2 16l2 2 4-5M12 7h10M12 16h10',
   zoom:'M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M7 10h6m-3-3v6',
   compare:'M3 3v18h18M5 15c5-10 10-10 16-6M5 18c6-4 10-4 16-3',
   expand:'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5',
@@ -523,16 +549,67 @@ function cell(row,label,text,sub){
 }
 
 // Keep selections across pages and searches, keyed by immutable test ID.
-const picked=new Map(), pagePicks=new Map()
+const pagePicks=new Map(), pickAll=$('pickAll'), pickSize=6
+let picked=new Map(), pickOffset=0, picking=null, matchesReady=false
 const pickPage=el('input')
 pickPage.type='checkbox'
 pickPage.title='Select all MAT measurements on this page'
 pickPage.setAttribute('aria-label',pickPage.title)
+function comparisonTest(t){
+  return {pair_id:t.pair_id,experiment_name:t.experiment_name,
+    label:t.device_label || t.cell_name || t.tester_id || t.experiment_name,
+    time:t.measured_at ? stamp(t.measured_at)+' UTC' : t.experiment_name}
+}
+function matchMessage(message){
+  $('pickMessage').textContent=message
+  $('pickProgress').hidden=!message
+  $('cancelPicks').hidden=!picking
+}
+function cancelMatching(){
+  const active=picking
+  picking=null
+  active?.abort()
+  matchMessage('')
+  if(active) refreshPicks()
+}
+function invalidateMatches(){
+  matchesReady=false
+  pickAll.disabled=true
+  cancelMatching()
+}
+$('cancelPicks').onclick=cancelMatching
+pickAll.onclick=async()=>{
+  if(picking || !matchesReady) return
+  const task=picking=new AbortController()
+  refreshPicks()
+  matchMessage('Finding matching MAT measurements across all pages…')
+  try{
+    const matches=await nyquist.matchingTests(query,request,task.signal,n=>
+      matchMessage('Found '+n.toLocaleString()+' MAT measurements so far…'))
+    if(task!==picking) return
+    // Replace only after every page succeeds. A cancelled search leaves the previous selection intact.
+    if(matches.length){
+      picked=new Map(matches.map(t=>[t.pair_id,comparisonTest(t)]))
+      pickOffset=0
+      matchMessage('')
+    }else matchMessage('No matching MAT measurements. The selection is unchanged.')
+  }catch(error){
+    if(!task.signal.aborted) matchMessage('Selection unchanged. '+error.message)
+  }finally{
+    if(task===picking){
+      picking=null
+      $('cancelPicks').hidden=true
+      refreshPicks()
+    }
+  }
+}
 function refreshPicks(){
   const count=picked.size
+  pickAll.hidden=pageName!=='tests'
+  pickAll.disabled=!matchesReady || !!picking
   $('selection').hidden=!count || pageName!=='tests'
   $('compare').hidden=pageName!=='tests'
-  $('compare').disabled=count<2
+  $('compare').disabled=count<2 || !!picking
   $('compare').querySelector('span').textContent=count ? 'Compare ('+count+')' : 'Compare'
   $('compare').title=count<2 ? 'Select two or more MAT measurements to compare' : 'Compare selected Nyquist diagrams'
   let checked=0
@@ -543,24 +620,38 @@ function refreshPicks(){
   pickPage.disabled=!pagePicks.size
   pickPage.checked=checked>0 && checked===pagePicks.size
   pickPage.indeterminate=checked>0 && checked<pagePicks.size
-  $('picks').replaceChildren(...Array.from(picked.values(),test=>{
+  pickOffset=Math.min(pickOffset,Math.max(0,Math.floor((count-1)/pickSize)*pickSize))
+  $('pickNav').hidden=count<=pickSize
+  $('picksPrev').disabled=!pickOffset
+  $('picksNext').disabled=pickOffset+pickSize>=count
+  $('pickCount').textContent=(pickOffset+1)+'–'+Math.min(count,pickOffset+pickSize)+' of '+count
+  // Only build the visible chips, even when thousands of tests are selected.
+  const chips=[]
+  let index=0
+  for(const test of picked.values()){
+    if(index++<pickOffset) continue
     const remove=el('button')
     remove.title='Remove '+test.experiment_name
     remove.setAttribute('aria-label',remove.title)
     remove.append(el('span',test.label+' · '+test.time),icon('close'))
-    remove.onclick=()=>{picked.delete(test.pair_id);refreshPicks()}
-    return remove
-  }))
+    remove.onclick=()=>selectTests([test],false)
+    chips.push(remove)
+    if(chips.length===pickSize) break
+  }
+  $('picks').replaceChildren(...chips)
 }
-function selectTest(test,checked){
-  if(checked) picked.set(test.pair_id,test)
-  else picked.delete(test.pair_id)
-}
-pickPage.onchange=()=>{
-  for(const test of pagePicks.values()) selectTest(test,pickPage.checked)
+$('picksPrev').onclick=()=>{pickOffset-=pickSize;refreshPicks()}
+$('picksNext').onclick=()=>{pickOffset+=pickSize;refreshPicks()}
+function selectTests(tests,checked){
+  cancelMatching()
+  for(const test of tests){
+    if(checked) picked.set(test.pair_id,test)
+    else picked.delete(test.pair_id)
+  }
   refreshPicks()
 }
-$('clearPicks').onclick=()=>{picked.clear();refreshPicks()}
+pickPage.onchange=()=>selectTests(pagePicks.values(),pickPage.checked)
+$('clearPicks').onclick=()=>{cancelMatching();picked.clear();refreshPicks()}
 $('compare').onclick=()=>{
   if(picked.size<2) return
   ++selected
@@ -587,12 +678,10 @@ function addRow(t){
   pick.disabled=!t.can_plot
   pick.setAttribute('aria-label','Compare '+t.experiment_name)
   if(t.can_plot){
-    const test={pair_id:t.pair_id,experiment_name:t.experiment_name,
-      label:t.device_label || t.cell_name || t.tester_id || t.experiment_name,
-      time:t.measured_at ? stamp(t.measured_at)+' UTC' : t.experiment_name}
+    const test=comparisonTest(t)
     pagePicks.set(pick,test)
     pick.onclick=e=>e.stopPropagation()
-    pick.onchange=()=>{selectTest(test,pick.checked);refreshPicks()}
+    pick.onchange=()=>selectTests([test],pick.checked)
   }
   button.append(symbol,title)
   experiment.append(pick,button)
@@ -783,6 +872,7 @@ async function route(){
   }
 }
 async function loadPage(startAt) {
+  invalidateMatches()
   const current=++revision, page=pages[pageName]
   $('prev').disabled=$('next').disabled=true
   $('status').textContent='Loading…'
@@ -796,6 +886,7 @@ async function loadPage(startAt) {
     const items=response[pageName]
     pagePicks.clear()
     items.forEach(pageName==='tests'?addRow:addDirectoryRow)
+    matchesReady=pageName==='tests' && (pagePicks.size>0 || startAt>0 || response.has_more)
     refreshPicks()
     const n=items.length
     if(!n) {
@@ -824,6 +915,7 @@ $('toggle').onclick=()=>{
 }
 function filter(){
   clearTimeout(pending)
+  invalidateMatches()
   query=new URLSearchParams(scope)
   if(q.value.trim()) query.set('q',q.value.trim())
   let count=0
@@ -872,6 +964,8 @@ $('term').onkeydown=event=>{
 }
 $('filters').onsubmit=e=>{e.preventDefault();filter()}
 q.oninput=$('voltages').oninput=()=>{
+  invalidateMatches()
+  ++revision
   $('logic').disabled=!q.value.trim()
   clearTimeout(pending)
   pending=setTimeout(filter,250)
@@ -882,11 +976,13 @@ for(const field of voltageFilters) field.op.onchange=()=>{
   filter()
 }
 start.onchange=end.onchange=()=>{
+  invalidateMatches()
   end.min=start.value
   start.max=end.value
   if($('filters').reportValidity()) filter()
 }
 $('filters').onreset=()=>{
+  invalidateMatches()
   end.min=start.max=''
   ++revision
   clearTimeout(pending)

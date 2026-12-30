@@ -40,21 +40,93 @@ const nyquist = (() => {
     const power=10**Math.floor(Math.log10(target))
     return ([1,2,2.5,5,10].find(v=>v*power>=target) || 10)*power
   }
-  async function readSpectra(tests,request,signal,onProgress) {
-    // The isolated MAT reader has one slot. Don't queue a request per selected file.
-    const entries=[], failures=[]
-    for(const [index,test] of tests.entries()){
+  async function matchingTests(filters,request,signal,onProgress) {
+    const params=new URLSearchParams(filters)
+    params.set('comparison_only','true')
+    params.set('limit','100')
+    const matches=new Map()
+    // Use the last ID as the cursor rather than scanning a growing offset.
+    while(true){
       signal.throwIfAborted()
-      onProgress(index+1,tests.length)
-      try{
-        const data=await request('/tests/'+test.pair_id+'/impedance',{signal})
-        entries.push({index,test,data})
-      }catch(error){
-        signal.throwIfAborted()
-        failures.push({index,test,message:error.message || 'Spectrum unavailable'})
+      const {tests,has_more}=await request('/tests?'+params,{signal})
+      signal.throwIfAborted()
+      for(const test of tests) matches.set(test.pair_id,test)
+      onProgress(matches.size)
+      if(!has_more) break
+      const after=tests.at(-1)?.pair_id
+      if(!after || after<=(params.get('after_id') || '')) throw Error('Could not advance through the matching tests.')
+      params.set('after_id',after)
+    }
+    return [...matches.values()].sort((a,b)=>(b.measured_at || '').localeCompare(a.measured_at || ''))
+  }
+
+  // Keep a small, tab-local cache of signed samples. Each pair ID identifies an immutable upload.
+  function spectrumCache(maxPoints=250000,maxFiles=512) {
+    const files=new Map()
+    let size=0
+    return {
+      get(id){
+        const data=files.get(id)
+        if(data){files.delete(id);files.set(id,data)}
+        return data
+      },
+      set(id,data){
+        if(files.has(id)) size-=files.get(id).real.length
+        files.delete(id)
+        files.set(id,data)
+        size+=data.real.length
+        while(size>maxPoints || files.size>maxFiles){
+          const oldest=files.keys().next().value
+          size-=files.get(oldest).real.length
+          files.delete(oldest)
+        }
       }
     }
-    return {entries,failures}
+  }
+  const stopLoading=Symbol('stop')
+  async function readSpectra(tests,request,signal,onProgress,cache) {
+    const entries=[], failures=[], missing=[]
+    for(const [index,test] of tests.entries()){
+      const data=cache?.get(test.pair_id)
+      if(data) entries.push({index,test,data})
+      else missing.push({index,test})
+    }
+    let stopped=''
+    const progress=()=>onProgress(entries.length+failures.length,tests.length)
+    progress()
+    // One outstanding request at a time, including on very large selections.
+    for(let start=0;start<missing.length;start+=8){
+      const batch=missing.slice(start,start+8)
+      try{
+        signal.throwIfAborted()
+        let spectra
+        if(tests.length===1){
+          const id=tests[0].pair_id
+          spectra=[{pair_id:id,data:await request('/tests/'+id+'/impedance',{signal})}]
+        }else{
+          const params=new URLSearchParams(batch.map(({test})=>['pair_id',test.pair_id]))
+          spectra=(await request('/spectra?'+params,{signal})).spectra
+        }
+        signal.throwIfAborted()
+        if(spectra.length!==batch.length || batch.some(({test},i)=>test.pair_id!==spectra[i].pair_id))
+          throw Error('Unexpected spectrum response. Please retry.')
+        for(const [i,{index,test}] of batch.entries()){
+          const {data,error}=spectra[i]
+          if(data){
+            entries.push({index,test,data})
+            cache?.set(test.pair_id,data)
+          }else failures.push({index,test,message:error || 'Spectrum unavailable'})
+        }
+        progress()
+      }catch(error){
+        if(signal.reason!==stopLoading) signal.throwIfAborted()
+        // A busy reader, disconnect or server failure should stop the queue, not generate a retry storm.
+        stopped=signal.reason===stopLoading ? 'Loading stopped.' : error.message || 'Spectrum unavailable.'
+        break
+      }
+    }
+    entries.sort((a,b)=>a.index-b.index)
+    return {entries,failures,stopped}
   }
   function seriesColor(index) {
     const palette=['#275ad2','#c34c18','#008570','#8b40b6','#b32668','#887007','#11779a','#526173']
@@ -68,17 +140,39 @@ const nyquist = (() => {
     const factor=max>0 && max<1 ? 1000 : 1
     const series=entries.map(({test,data,index})=>{
       const {real,imag,frequency_hz:freq}=data
-      const lo=freq && Math.min(...freq), hi=freq && Math.max(...freq)
+      const lo=!comparing && freq && Math.min(...freq), hi=!comparing && freq && Math.max(...freq)
       const gradient=!comparing && lo>0 && hi>lo
       const ink=comparing ? seriesColor(index) : color(.35)
       const label=comparing ? (index+1)+' · '+(test.label || test.experiment_name) : null
-      const points=real.map((r,i)=>({
-        x:r*factor, y:-imag[i]*factor, freq:freq?.[i], sample:i+1, label,
-        color:gradient ? color((Math.log(freq[i])-Math.log(lo))/(Math.log(hi)-Math.log(lo))) : ink
-      }))
-      return {test,points,color:ink,label,gradient,lo,hi,visible:true}
+      // Reuse the signed arrays. Only build a point object for an inspection or a small SVG.
+      const x=i=>real[i]*factor, y=i=>-imag[i]*factor
+      const extremes=[
+        {x:Math.min(...real)*factor,y:-Math.max(...imag)*factor},
+        {x:Math.max(...real)*factor,y:-Math.min(...imag)*factor}
+      ]
+      return {test,length:real.length,x,y,extremes,color:ink,label,gradient,lo,hi,visible:true,
+        point(i){
+          return {x:x(i),y:y(i),freq:freq?.[i],sample:i+1,label,trace:this,
+            color:gradient ? color((Math.log(freq[i])-Math.log(lo))/(Math.log(hi)-Math.log(lo))) : ink}
+        }
+      }
     })
     return {unit:factor===1?'Ω':'mΩ',series}
+  }
+  // Four bytes per visible sample lets keyboard navigation and hover find its trace in constant time.
+  function visiblePoints(active){
+    const length=active.reduce((count,s)=>count+s.length,0)
+    const ids=new Uint32Array(length)
+    let start=0
+    active.forEach((s,id)=>{
+      s.start=start
+      ids.fill(id,start,start+s.length)
+      start+=s.length
+    })
+    return {length,traceAt:i=>active[ids[i]],at(i){
+      const s=active[ids[i]]
+      return s.point(i-s.start)
+    }}
   }
   function spectrumBounds(points) {
     let x0=Infinity, x1=-Infinity, y0=Infinity, y1=-Infinity
@@ -95,14 +189,18 @@ const nyquist = (() => {
     return bounds
   }
   if(typeof document==='undefined'){
-    module.exports={project,navigate,range,gesture,selection,boxRange,readSpectra,prepareSpectra,spectrumBounds}
+    module.exports={project,navigate,range,gesture,selection,boxRange,readSpectra,prepareSpectra,spectrumBounds,
+      matchingTests,spectrumCache,stopLoading,visiblePoints}
     return
   }
 
   const byId = id => document.getElementById(id)
   const plot = byId('plot'), panel = byId('spectrum'), status = byId('plotStatus')
   const detail = byId('detail')
+  const cache=spectrumCache(), stop=byId('stopPlot')
   const legend=byId('plotLegend'), issues=byId('plotIssues')
+  const legendSize=12
+  let legendOffset=0
   const axisForm=byId('axisForm'), inputs=axisForm.querySelectorAll('input[type=number]')
   const pointers=new Map()
   let controller, series, points, unit, bounds, minSpan, maxSpan, region, view, frame, marker, chosen, pending, boxStart
@@ -128,13 +226,27 @@ const nyquist = (() => {
   }
   const center=()=>({x:frame.left+frame.w/2,y:frame.top+frame.h/2})
   const pixel=p=>({x:view.x(p.x),y:view.y(p.y)})
+  const binSize=24
   function nearest(at) {
+    const {x,y,left,top,w,h,bins}=view
     let best=Infinity, index=-1
-    for(let i=0;i<points.length;i++){
-      const p=pixel(points[i])
-      if(!inside(p)) continue
-      const distance=(at.x-p.x)**2+(at.y-p.y)**2
-      if(distance<best){best=distance; index=i}
+    function check(i){
+      const s=points.traceAt(i), sample=i-s.start, px=x(s.x(sample)), py=y(s.y(sample))
+      if(px<left || px>left+w || py<top || py>top+h) return
+      const distance=(at.x-px)**2+(at.y-py)**2
+      if(distance<best || (distance===best && i<index)){best=distance; index=i}
+    }
+    if(bins){
+      // Start near the last selection. Skip a whole bin only if no point in it can be closer.
+      check(chosen)
+      for(const bin of bins.cells.values()){
+        const dx=Math.max(0,Math.abs(at.x-bin.x)-binSize/2)
+        const dy=Math.max(0,Math.abs(at.y-bin.y)-binSize/2)
+        if(dx*dx+dy*dy>best) continue
+        for(let i=bin.head;i!==-1;i=bins.next[i]) check(i)
+      }
+    }else{
+      for(let i=0;i<points.length;i++) check(i)
     }
     return index
   }
@@ -146,7 +258,7 @@ const nyquist = (() => {
       return
     }
     chosen=index
-    const point=points[index]
+    const point=points.at(index)
     marker.setAttribute('visibility','visible')
     marker.setAttribute('transform','translate('+view.x(point.x)+' '+view.y(point.y)+')')
     marker.setAttribute('fill',point.color)
@@ -190,10 +302,64 @@ const nyquist = (() => {
   function zoomLimits() {
     return {min:Math.max(view.dx,view.dy)/maxSpan,max:Math.min(view.dx,view.dy)/minSpan}
   }
+  // Large comparisons draw all samples without serializing millions of SVG coordinates.
+  // Canvas occupies the data rectangle only. Axes, cursor and gestures stay in SVG.
+  function drawDense(trace,rect,canvas){
+    canvas ??= document.createElement('canvas')
+    const ctx=canvas.getContext('2d')
+    if(!ctx) return false
+    const {w,h,left,top,x,y}=view
+    const ratio=Math.min(window.devicePixelRatio || 1,2)
+    const width=Math.round(w*ratio), height=Math.round(h*ratio)
+    if(canvas.width!==width) canvas.width=width
+    if(canvas.height!==height) canvas.height=height
+    canvas.style.cssText='display:block;width:100%;height:100%'
+    svg('foreignObject',rect,trace).append(canvas)
+    ctx.setTransform(width/w,0,0,height/h,0,0)
+    ctx.clearRect(0,0,w,h)
+    ctx.lineJoin=ctx.lineCap='round'
+    const columns=Math.floor(w/binSize)+1
+    // Reuse a single four-byte link per sample across pans.
+    points.links ??= new Int32Array(points.length)
+    const cells=new Map(), next=points.links
+    view.bins={cells,next}
+    let index=0
+    for(const s of series){
+      if(!s.visible) continue
+      const dots=new Path2D()
+      ctx.beginPath()
+      for(let i=0;i<s.length;i++){
+        const px=x(s.x(i))-left, py=y(s.y(i))-top
+        ctx.lineTo(px,py)
+        if(px>=0 && px<=w && py>=0 && py<=h){
+          dots.moveTo(px,py)
+          dots.lineTo(px+.01,py)
+          const col=Math.floor(px/binSize), row=Math.floor(py/binSize), key=row*columns+col
+          let bin=cells.get(key)
+          if(!bin){
+            bin={x:left+(col+.5)*binSize,y:top+(row+.5)*binSize,head:-1}
+            cells.set(key,bin)
+          }
+          next[index]=bin.head
+          bin.head=index
+        }
+        index++
+      }
+      ctx.strokeStyle=s.color
+      ctx.globalAlpha=.7
+      ctx.lineWidth=1.2
+      ctx.stroke()
+      ctx.globalAlpha=1
+      ctx.lineWidth=4.5
+      ctx.stroke(dots)
+    }
+    return true
+  }
   function draw() {
     pending=null
     if(!view || !detail.open) return
     const {cx,cy,dx,dy,equal,x,y,w,h,left,top,height,small}=view
+    const canvas=plot.querySelector('canvas')
     plot.replaceChildren()
     const grid=svg('g',{'stroke-width':1})
     const text=(x,y,label,extra={})=>svg('text',{x,y,'text-anchor':'middle',...extra},plot,label)
@@ -219,11 +385,12 @@ const nyquist = (() => {
     svg('rect',{...rect,stroke:'#d6e0ea','stroke-width':1})
     svg('rect',rect,svg('clipPath',{id:'nyquistWindow'}))
     const trace=svg('g',{'clip-path':'url(#nyquistWindow)',stroke:'none'})
-    // Group round stroke caps by color so even a 10,000-point pan redraws few DOM nodes.
-    for(const s of series){
+    // Keep the per-frequency SVG colors for single tests (at most 10,000 points).
+    if(points.length<=30000 || !drawDense(trace,rect,canvas)) for(const s of series){
       if(!s.visible) continue
       const markers=new Map(), line=[]
-      for(const p of s.points){
+      for(let i=0;i<s.length;i++){
+        const p=s.point(i)
         const pos=pixel(p), coords=pos.x.toFixed(2)+','+pos.y.toFixed(2)
         line.push(coords)
         if(inside(pos)) markers.set(p.color,(markers.get(p.color)||'')+'M'+coords+'h.01')
@@ -237,7 +404,7 @@ const nyquist = (() => {
     byId('zoomOut').disabled=limits.min>=1-1e-9
     byId('zoomIn').disabled=limits.max<=1+1e-9
     byId('scaleNotice').hidden=equal
-    inspect(inside(pixel(points[chosen])) ? chosen : nearest(center()))
+    inspect(inside(pixel(points.at(chosen))) ? chosen : nearest(center()))
   }
 
   function fillAxes() {
@@ -294,7 +461,7 @@ const nyquist = (() => {
     setRegion(navigate(view,from,to,clamp(factor,Math.min(min,1),Math.max(max,1))))
   }
   function zoom(factor) {
-    const point=pixel(points[chosen])
+    const point=pixel(points.at(chosen))
     move(factor>1 && inside(point) ? point : center(),center(),factor)
   }
   function fit() {
@@ -312,7 +479,7 @@ const nyquist = (() => {
     else if(event.key==='0') fit()
     else if(delta){
       chosen=clamp(chosen+delta,0,points.length-1)
-      const point=pixel(points[chosen])
+      const point=pixel(points.at(chosen))
       if(!inside(point)) move(point,center(),1)
       else if(!pending) inspect(chosen)
     }else return
@@ -378,40 +545,43 @@ const nyquist = (() => {
   }).observe(plot)
   window.addEventListener('resize',layout)
 
+  function updateLegend(activeCount){
+    for(const s of series.slice(legendOffset,legendOffset+legendSize)){
+      s.button.setAttribute('aria-pressed',String(s.visible))
+      s.button.disabled=s.visible && activeCount===1
+      s.focus.disabled=!s.visible
+    }
+  }
   function updateVisible(){
     const active=series.filter(s=>s.visible)
-    const visible=active.flatMap(s=>s.points)
-    const next=spectrumBounds(visible)
-    const previous=points?.[chosen]
-    points=visible
-    chosen=Math.max(0,points.indexOf(previous))
+    const next=spectrumBounds(active.flatMap(s=>s.extremes))
+    const previous=points?.at(chosen)
+    points=visiblePoints(active)
+    chosen=previous?.trace.visible ? previous.trace.start+previous.sample-1 : 0
     // Keep a manual zoom when toggling curves unless it would leave an empty plot.
-    if(!view || region===bounds || !visible.some(p=>inside(pixel(p)))) region=next
+    if(!view || region===bounds || !active.some(s=>{
+      for(let i=0;i<s.length;i++) if(inside({x:view.x(s.x(i)),y:view.y(s.y(i))})) return true
+      return false
+    })) region=next
     bounds=next
     const count=points.length.toLocaleString()+' points'
     if(!legend.hidden){
-      for(const s of series){
-        s.button.setAttribute('aria-pressed',String(s.visible))
-        s.button.disabled=s.visible && active.length===1
-        s.focus.disabled=!s.visible
-      }
+      updateLegend(active.length)
       status.textContent=active.length+' of '+series.length+' visible · '+count+
         (series.length>1 ? ' · Click a label to toggle a curve or the magnifier to zoom to it' : '')
     }else status.textContent=count+(series[0].gradient?' · Color by frequency':'')
     layout()
   }
-  function display(entries,comparing){
-    const prepared=prepareSpectra(entries,comparing)
-    unit=prepared.unit
-    series=prepared.series
-    const {gradient,lo,hi}=series[0]
-    byId('frequencyKey').hidden=!gradient
-    if(gradient){
-      byId('lowFreq').textContent=hz(lo)
-      byId('highFreq').textContent=hz(hi)
-    }
-    legend.hidden=!comparing
-    if(comparing) for(const s of series){
+  function legendPage(offset){
+    for(const s of series.slice(legendOffset,legendOffset+legendSize)) s.button=s.focus=null
+    legendOffset=offset
+    legend.replaceChildren()
+    legend.scrollTop=0
+    byId('legendNav').hidden=series.length<=legendSize
+    byId('legendPrev').disabled=offset===0
+    byId('legendNext').disabled=offset+legendSize>=series.length
+    byId('legendCount').textContent='Labels '+(offset+1)+'–'+Math.min(series.length,offset+legendSize)+' of '+series.length
+    for(const s of series.slice(offset,offset+legendSize)){
       const item=document.createElement('div')
       const button=document.createElement('button'), time=document.createElement('span')
       button.style.setProperty('--series',s.color)
@@ -428,13 +598,29 @@ const nyquist = (() => {
       focus.setAttribute('aria-label',focus.title)
       focus.append(icon('zoom'))
       focus.onclick=()=>{
-        chosen=points.indexOf(s.points[0])
-        setRegion(spectrumBounds(s.points))
+        chosen=s.start
+        setRegion(spectrumBounds(s.extremes))
       }
       s.focus=focus
       item.append(button,focus)
       legend.append(item)
     }
+    updateLegend(series.filter(s=>s.visible).length)
+  }
+  byId('legendPrev').onclick=()=>legendPage(legendOffset-legendSize)
+  byId('legendNext').onclick=()=>legendPage(legendOffset+legendSize)
+  function display(entries,comparing){
+    const prepared=prepareSpectra(entries,comparing)
+    unit=prepared.unit
+    series=prepared.series
+    const {gradient,lo,hi}=series[0]
+    byId('frequencyKey').hidden=!gradient
+    if(gradient){
+      byId('lowFreq').textContent=hz(lo)
+      byId('highFreq').textContent=hz(hi)
+    }
+    legend.hidden=!comparing
+    if(comparing) legendPage(0)
     axisForm.querySelectorAll('label span').forEach(label=>label.textContent=unit)
     byId('plotBody').hidden=byId('plotTools').hidden=false
     updateVisible()
@@ -445,6 +631,7 @@ const nyquist = (() => {
 
   function reset(){
     controller?.abort()
+    controller=null
     points=series=region=view=frame=boxStart=marker=null
     pointers.clear()
     plot.replaceChildren()
@@ -453,7 +640,7 @@ const nyquist = (() => {
     byId('reading').replaceChildren()
     plot.classList.remove('dragging')
     showAxes(false)
-    legend.hidden=byId('plotBody').hidden=byId('plotTools').hidden=true
+    stop.hidden=byId('legendNav').hidden=legend.hidden=byId('plotBody').hidden=byId('plotTools').hidden=true
     byId('scaleNotice').hidden=true
   }
   detail.addEventListener('close',()=>{
@@ -463,6 +650,7 @@ const nyquist = (() => {
       if(detail.classList.contains('plotLarge')) expand(false)
     }
   })
+  stop.onclick=()=>controller?.abort(stopLoading)
   async function load(tests,request,comparing){
     reset()
     if(comparing || detail.classList.contains('plotLarge')) expand(comparing)
@@ -470,25 +658,32 @@ const nyquist = (() => {
     if(panel.hidden) return
     controller=new AbortController()
     const {signal}=controller
+    stop.hidden=!comparing
     try {
-      const {entries,failures}=await readSpectra(tests,request,signal,(n,total)=>{
-        status.textContent=comparing ? 'Reading test '+n+' of '+total+'…' : 'Reading impedance data…'
-      })
-      if(signal.aborted) return
+      const {entries,failures,stopped}=await readSpectra(tests,request,signal,(n,total)=>{
+        status.textContent=comparing ? 'Loading spectra · '+n.toLocaleString()+' of '+total.toLocaleString()+' processed' : 'Reading impedance data…'
+      },cache)
+      if(controller?.signal!==signal || !detail.open) return
+      stop.hidden=true
+      if(stopped && comparing){
+        const remaining=tests.length-entries.length-failures.length
+        issues.textContent=stopped+' '+remaining.toLocaleString()+' tests left unread. Compare again to retry.'
+      }
       if(comparing) for(const {test,index,message} of failures){
         const row=document.createElement('div')
         row.textContent=(index+1)+' · '+test.experiment_name+' — '+message
         issues.append(row)
       }
       if(entries.length) display(entries,comparing)
-      else status.textContent=comparing ? 'None of the selected spectra could be read.' : failures[0].message
+      else status.textContent=comparing ? 'No spectra loaded.' : stopped || failures[0].message
     }catch(error){
-      if(signal.aborted) return
-      legend.hidden=byId('plotBody').hidden=byId('plotTools').hidden=true
+      if(controller?.signal!==signal || !detail.open) return
+      stop.hidden=byId('legendNav').hidden=legend.hidden=byId('plotBody').hidden=byId('plotTools').hidden=true
       status.textContent=error.message || 'Spectrum unavailable'
     }
   }
   return {
+    matchingTests,
     show:(test,request)=>load([test],request,false),
     compare:(tests,request)=>load(tests,request,true)
   }

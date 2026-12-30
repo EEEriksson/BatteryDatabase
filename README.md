@@ -57,6 +57,9 @@ lock on large catalogs. Subsequent header writes update the columns automaticall
   for strict limits. For example, `GET /tests?start_voltage_gte=3.5&start_voltage_lte=3.6`.
   Limits in volts apply before pagination. Responses include
   `start_voltage_v`, `end_voltage_v` and `can_plot` (a MAT measurement candidate).
+  Use `comparison_only=true` to fetch just IDs and labels of matching MAT
+  measurements in ascending ID order. While `has_more` is true, pass the last
+  `pair_id` as `after_id` along with the same filters and omit `offset`.
 - GET /providers and /batteries accept q, limit and offset. A provider ID
   narrows /batteries via `provider_id`. Use `unassigned=true` to find batteries
   whose provider is unknown. GET /providers/{provider_id} and
@@ -64,6 +67,10 @@ lock on large catalogs. Subsequent header writes update the columns automaticall
 - GET /tests/{pair_id} returns the indexed fields and parsed header.
 - GET /tests/{pair_id}/impedance reads the selected MAT file in the isolated
   worker and returns signed `real`, `imag` and optional `frequency_hz` arrays.
+- GET /spectra accepts one to eight repeated `pair_id` parameters. Each item
+  in `spectra` has the requested `pair_id` and either `data` or an `error`,
+  in request order. Both spectrum routes return 429 when the two reading
+  slots per API process are occupied and 503 if the worker is unavailable.
 - GET /tests/{pair_id}/files/header and /files/data under the same test return attachments.
 - POST /upload-pair returns pair_id on success.
 - GET /upload-limits returns the active per-file limits in bytes.
@@ -85,14 +92,29 @@ milliohms. The files do not explicitly declare impedance units. Colors run
 from low to high frequency on a logarithmic scale where frequencies are
 available. Hover, tap or use the arrow keys to inspect a point.
 
-To compare measurements, check two or more MAT rows on the Tests page and
-choose **Compare**. The header checkbox selects eligible rows on this page.
-Selections persist across searches and pages until cleared or the tab reloads.
+On the Tests page, apply the search filters and choose **Select all matches**
+to replace the selection with matching MAT measurements across every page.
+Run endings and non-MAT files are skipped. Canceling the search keeps the
+previous selection. To select individual tests, check their rows. The header
+checkbox affects just the current page. Your selection persists across searches
+and pages until cleared or the tab reloads. Select again to include new uploads.
+
+Choose **Compare** with at least two measurements selected. **Stop loading**
+plots the completed batches. Closing the diagram cancels the remaining requests.
 Each test has its own color, and all curves share the same impedance units.
 The point readout identifies the test and frequency. Click a test label to
 show or hide its curve, or use its magnifier to zoom to that curve. **Fit**
-returns to all visible curves. Files are read one at a time. If any file cannot
-be plotted, its error appears alongside the other results.
+returns to all visible curves. File errors appear alongside the other results.
+
+There is no fixed comparison count limit. Selection fetches only metadata,
+100 records at a time. The browser requests one batch of up to eight spectra
+at a time. The server looks up their paths in one query and closes the database
+connection before reading the files sequentially through the isolated MAT worker.
+If the server is busy, loading stops and the completed batches remain available.
+The tab caches up to 512 spectra or 250,000 points, whichever comes first.
+The active diagram can contain more. Large plots use canvas to draw every sample.
+Browser memory, rendering speed and server read time still depend on the total
+number of samples and files. Zooming and panning happen entirely in the browser.
 
 - Scroll over the plot or pinch to zoom at the pointer or gesture center.
   Drag to pan, or hold Shift and drag a rectangle to zoom into it.

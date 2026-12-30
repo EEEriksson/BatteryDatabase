@@ -267,6 +267,38 @@ class InstrumentUploadTests(unittest.TestCase):
         self.assertEqual([r["pair_id"] for r in page["tests"]], [middle])
         self.assertTrue(page["has_more"])
 
+    def test_comparison_keyset_and_filters(self):
+        # Legacy pairs with no measured_at still have a stable ordering by UUID.
+        self.cur.execute("""
+            INSERT INTO file_pairs(experiment_name, metadata_path, data_path)
+            SELECT 'Old ' || n, n || '.json', n || '.MAT' FROM generate_series(1,107) AS n
+            RETURNING pair_id
+        """)
+        expected = [r[0] for r in self.cur.fetchall()]
+        device = {"device_label": "Selection", "family": {"manufacturer": "Lab"}}
+        test = {"start_time": "2026-09-12T10:00:00Z",
+                "test_conditions": {"start_voltage": {"value": 3560, "unit": "mV"}, "saturated": False}}
+        match = self.save_header(device, test)
+        expected.append(match)
+        high_voltage = dict(test, test_conditions={"start_voltage": {"value": 4.1}, "saturated": False})
+        expected.append(self.save_header(device, high_voltage))
+        self.save_header(device, test, is_run_end=True)
+        other = self.save_header(device, test)
+        self.cur.execute("UPDATE test_headers SET data_filename='trace.csv' WHERE pair_id=%s", (other,))
+        first = main.list_tests(comparison_only=True, limit=100)
+        self.assertEqual(len(first["tests"]), 100)
+        self.assertTrue(first["has_more"])
+        second = main.list_tests(comparison_only=True, limit=100, after_id=first["tests"][-1]["pair_id"])
+        self.assertFalse(second["has_more"])
+        self.assertEqual([r["pair_id"] for r in first["tests"] + second["tests"]], sorted(expected))
+        found, = main.list_tests(comparison_only=True, q="provider:Lab", start_voltage_gte=3.5,
+                                 start_voltage_lte=3.6, saturated=False)["tests"]
+        self.assertEqual(set(found), {"pair_id", "experiment_name", "device_label", "cell_name",
+                                      "tester_id", "measured_at"})
+        self.assertEqual((found["pair_id"], found["device_label"], found["tester_id"]),
+                         (match, "Selection", "SB3a"))
+        self.assertEqual(main.list_tests(comparison_only=True, kind="run_end")["tests"], [])
+
     def test_voltage_upgrade_and_header_changes(self):
         migration = main.MIGRATIONS / "007_voltage_filters.sql"
         self.cur.execute("ALTER TABLE test_headers DROP COLUMN start_voltage_v, DROP COLUMN end_voltage_v")
@@ -418,6 +450,7 @@ class InstrumentUploadTests(unittest.TestCase):
             return {row["pair_id"] for row in main.list_tests(q, **filters)["tests"]}
 
         self.assertEqual(ids(run_id=first_end), {first, first_end})
+        self.assertEqual(ids(run_id=first_end, comparison_only=True), {first})
         self.assertEqual(ids(kind="run_end"), {first_end, second_end})
         self.assertEqual(ids("type:charge"), set())
         self.assertEqual(ids('project:"Heat OR Cold" AND (saturated:true OR tester:unknown)'), {first})

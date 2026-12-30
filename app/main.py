@@ -9,13 +9,15 @@ import math
 import os
 import re
 import shutil
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import date, datetime
 from pathlib import Path
+from threading import BoundedSemaphore
 from io import BytesIO
 
 import psycopg2
-from fastapi import APIRouter, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from app import upload_limits
 from app.mat_worker import MatWorkerError, parse_mat, read_impedance
@@ -23,7 +25,7 @@ from app.upload_form import UploadRoute, check_stream
 from app.upload_storage import pair_paths
 from app.search import SearchError
 from app.database import (
-    get_db_connection, search_tests, find_test,
+    get_db_connection, search_tests, find_test, find_spectrum_files,
     list_batteries, list_providers,
     get_or_create_cell,
     get_or_create_instrument,
@@ -456,8 +458,16 @@ def list_tests(
     start_voltage_lte: float | None = None,
     end_voltage_gte: float | None = None,
     end_voltage_lte: float | None = None,
+    comparison_only: bool = False,
+    after_id: UUID | None = None,
 ):
-    """Measurement voltages in V. Use gte/lte for inclusive limits and gt/lt for strict ones."""
+    """Measurement voltages in V. Use gte/lte for inclusive limits and gt/lt for strict ones.
+
+    Set comparison_only for MAT measurement labels in ascending pair_id order.
+    While has_more is true, pass the last pair_id as after_id to fetch the next group.
+    """
+    if after_id is not None and (not comparison_only or offset):
+        raise HTTPException(422, "after_id requires comparison_only=true and offset=0")
     validate_measurement_range(measured_from, measured_before)
     validate_voltage_range("start_voltage", start_voltage_gt, start_voltage_lt, start_voltage_gte, start_voltage_lte)
     validate_voltage_range("end_voltage", end_voltage_gt, end_voltage_lt, end_voltage_gte, end_voltage_lte)
@@ -467,7 +477,8 @@ def list_tests(
                         start_voltage_gt=start_voltage_gt, start_voltage_lt=start_voltage_lt,
                         end_voltage_gt=end_voltage_gt, end_voltage_lt=end_voltage_lt,
                         start_voltage_gte=start_voltage_gte, start_voltage_lte=start_voltage_lte,
-                        end_voltage_gte=end_voltage_gte, end_voltage_lte=end_voltage_lte)
+                        end_voltage_gte=end_voltage_gte, end_voltage_lte=end_voltage_lte,
+                        comparison_only=comparison_only, after_id=after_id)
     return {"tests": rows[:limit], "has_more": len(rows) > limit}
 
 
@@ -501,16 +512,29 @@ def test_detail(pair_id: UUID):
     return record
 
 
-@app.get("/tests/{pair_id}/impedance")
-def impedance(pair_id: UUID):
-    """Return original signed Z values in ohms. The chart plots -Im(Z)."""
-    record = require_test(pair_id)
+# The isolated worker has one parser. Bound waiting readers before opening a DB connection.
+_SPECTRUM_JOBS = BoundedSemaphore(2)
+
+
+@contextmanager
+def spectrum_job():
+    if not _SPECTRUM_JOBS.acquire(blocking=False):
+        raise HTTPException(429, "Spectrum reader is busy. Please retry.", headers={"Retry-After": "2"})
+    try:
+        yield
+    finally:
+        _SPECTRUM_JOBS.release()
+
+
+def read_spectrum_file(record):
+    if record is None:
+        raise HTTPException(404, "Test not found")
     if record["record_kind"] == "run_end":
         raise HTTPException(422, "This final state has no impedance spectrum.")
-    path = stored_file(record["data_path"])
-    if not (record["data_filename"] or path.name).lower().endswith(".mat"):
-        raise HTTPException(422, "An impedance diagram requires a MAT file.")
     try:
+        path = stored_file(record["data_path"])
+        if not (record["data_filename"] or path.name).lower().endswith(".mat"):
+            raise HTTPException(422, "An impedance diagram requires a MAT file.")
         with path.open("rb") as stream:
             return read_impedance(stream)
     except MatWorkerError as exc:
@@ -519,6 +543,34 @@ def impedance(pair_id: UUID):
         raise HTTPException(422, str(exc)) from exc
     except OSError as exc:
         raise HTTPException(404, "File unavailable") from exc
+
+
+@app.get("/tests/{pair_id}/impedance")
+def impedance(pair_id: UUID):
+    """Return original signed Z values in ohms. The chart plots -Im(Z)."""
+    with spectrum_job():
+        return read_spectrum_file(find_spectrum_files([pair_id]).get(str(pair_id)))
+
+
+@app.get("/spectra")
+async def spectra(request: Request, pair_id: Annotated[list[UUID], Query(min_length=1, max_length=8)]):
+    """Read one bounded batch in request order. Keep individual file errors alongside valid data."""
+    with spectrum_job():
+        ids = [str(key) for key in pair_id]
+        records = await run_in_threadpool(find_spectrum_files, ids)
+        results = {}
+        for key in dict.fromkeys(ids):
+            if await request.is_disconnected():
+                raise HTTPException(499, "Client closed request")
+            try:
+                data = await run_in_threadpool(read_spectrum_file, records.get(key))
+                results[key] = {"pair_id": key, "data": data}
+            except HTTPException as exc:
+                if exc.status_code not in (404, 422):
+                    raise
+                results[key] = {"pair_id": key, "error": exc.detail}
+        # A response can contain 80,000 samples. Keep JSON encoding off the event loop.
+        return await run_in_threadpool(JSONResponse, {"spectra": [results[key] for key in ids]})
 
 
 @app.get("/tests/{pair_id}/files/{kind}")

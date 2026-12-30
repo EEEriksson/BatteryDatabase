@@ -64,7 +64,7 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(error.exception.status_code, 404)
 
     @patch.object(main, "read_impedance")
-    @patch.object(main, "find_test")
+    @patch.object(main, "find_spectrum_files")
     def test_spectrum_checks_file_and_fails_independently_of_details(self, find, read):
         self.root.mkdir()
         stored = self.root / "sample.bin"
@@ -74,12 +74,12 @@ class CatalogTests(unittest.TestCase):
             (None, 404), (dict(row, record_kind="run_end"), 422),
             (dict(row, data_filename="notes.csv"), 422), (dict(row, data_path=__file__), 404),
         ):
-            find.return_value = record
+            find.return_value = {str(self.pair_id): record} if record else {}
             with self.assertRaises(HTTPException) as error:
                 main.impedance(self.pair_id)
             self.assertEqual(error.exception.status_code, status)
         read.assert_not_called()
-        find.return_value = row
+        find.return_value = {str(self.pair_id): row}
         for failure, status in ((ValueError("No spectrum"), 422), (main.MatWorkerError(), 503)):
             read.side_effect = failure
             with self.assertRaises(HTTPException) as error:
@@ -93,8 +93,22 @@ class CatalogTests(unittest.TestCase):
                                        run_id=None, kind=None, saturated=None, start_voltage_gt=None,
                                        start_voltage_lt=None, end_voltage_gt=None, end_voltage_lt=None,
                                        start_voltage_gte=None, start_voltage_lte=None,
-                                       end_voltage_gte=None, end_voltage_lte=None)
+                                       end_voltage_gte=None, end_voltage_lte=None,
+                                       comparison_only=False, after_id=None)
         self.assertEqual(page, {"tests": [{"id": 1}], "has_more": True})
+
+    @patch.object(main, "search_tests", return_value=[])
+    def test_comparison_cursor(self, search):
+        cursor = uuid4()
+        for invalid in ({"after_id": cursor}, {"comparison_only": True, "after_id": cursor, "offset": 1}):
+            with self.assertRaises(HTTPException) as error:
+                main.list_tests(**invalid)
+            self.assertEqual(error.exception.status_code, 422)
+        search.assert_not_called()
+        main.list_tests(comparison_only=True, after_id=cursor, limit=100)
+        self.assertTrue(search.call_args.kwargs["comparison_only"])
+        self.assertEqual(search.call_args.kwargs["after_id"], cursor)
+        self.assertEqual(search.call_args.args[-2:], (101, 0))
 
     @patch.object(main, "search_tests", return_value=[])
     def test_voltage_filters(self, search):

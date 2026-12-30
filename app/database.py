@@ -189,7 +189,41 @@ def get_tests_by_user(username: str, measured_from=None, measured_before=None):
         conn.close()
 
 
-_CATALOG = """
+_CAN_PLOT = """(NOT fp.is_run_end AND
+    lower(right(coalesce(nullif(h.data_filename, ''), fp.data_path), 4)) = '.mat')"""
+
+_TEST_TABLES = """
+    FROM file_pairs fp
+    LEFT JOIN cells c USING (cell_id)
+    LEFT JOIN batteries b USING (battery_id)
+    LEFT JOIN test_headers h USING (pair_id)
+"""
+_TEST_DETAILS = """
+    LEFT JOIN test_equipment e USING (pair_id)
+    LEFT JOIN test_details d USING (pair_id)
+"""
+_TEST_NAMES = """
+    LEFT JOIN users u USING (user_id)
+    LEFT JOIN instruments i USING (instrument_id)
+    LEFT JOIN battery_providers p USING (provider_id)
+"""
+_TEST_RUNS = """
+    LEFT JOIN test_runs r ON r.battery_id = fp.battery_id AND (
+        r.run_id = fp.pair_id OR (
+            NOT fp.is_run_end AND r.instrument_id = fp.instrument_id AND r.tester_id = e.tester_id
+            AND r.channel_number IS NOT DISTINCT FROM d.channel_number
+            AND fp.measured_at <= r.run_ended_at
+            AND (r.previous_end IS NULL OR fp.measured_at > r.previous_end)
+        )
+    )
+"""
+
+_COMPARISON = """
+    SELECT fp.pair_id, fp.experiment_name, b.device_label, c.cell_name,
+           h.header->'instrument'->>'tester_id' AS tester_id, fp.measured_at
+""" + _TEST_TABLES
+
+_CATALOG = f"""
     SELECT fp.pair_id, fp.experiment_name, fp.measured_at, fp.created_at,
            u.username, i.model_name AS instrument_name, c.cell_name,
            e.schema_version, e.tester_id, e.serial_number, e.location,
@@ -199,8 +233,7 @@ _CATALOG = """
            e.age_cycles, e.age_unit, e.device_project, e.customer, e.saturated, e.end_voltage,
            CASE WHEN NOT fp.is_run_end THEN h.start_voltage_v::float8 END AS start_voltage_v,
            CASE WHEN NOT fp.is_run_end THEN h.end_voltage_v::float8 END AS end_voltage_v,
-           (NOT fp.is_run_end AND lower(right(coalesce(nullif(h.data_filename, ''), fp.data_path), 4))
-               = '.mat') AS can_plot,
+           {_CAN_PLOT} AS can_plot,
            fp.battery_id, b.device_label, b.provider_id, p.name AS provider_name,
            CASE WHEN fp.is_run_end THEN 'run_end' ELSE 'measurement' END AS record_kind,
            r.run_id, r.run_ended_at,
@@ -210,25 +243,8 @@ _CATALOG = """
            d.lin_separation, d.log_separation, d.log_unit,
            e.attributes->'Device Chemistry Common Name'->>'value' AS chemistry,
            e.attributes->'Nominal Capacity' AS capacity, e.device_project AS project_code
-    {extra}
-    FROM file_pairs fp
-    LEFT JOIN users u USING (user_id)
-    LEFT JOIN instruments i USING (instrument_id)
-    LEFT JOIN cells c USING (cell_id)
-    LEFT JOIN batteries b USING (battery_id)
-    LEFT JOIN battery_providers p USING (provider_id)
-    LEFT JOIN test_equipment e USING (pair_id)
-    LEFT JOIN test_details d USING (pair_id)
-    LEFT JOIN test_runs r ON r.battery_id = fp.battery_id AND (
-        r.run_id = fp.pair_id OR (
-            NOT fp.is_run_end AND r.instrument_id = fp.instrument_id AND r.tester_id = e.tester_id
-            AND r.channel_number IS NOT DISTINCT FROM d.channel_number
-            AND fp.measured_at <= r.run_ended_at
-            AND (r.previous_end IS NULL OR fp.measured_at > r.previous_end)
-        )
-    )
-    LEFT JOIN test_headers h USING (pair_id)
-"""
+    {{extra}}
+""" + _TEST_TABLES + _TEST_DETAILS + _TEST_NAMES + _TEST_RUNS
 
 
 def _rows(sql, params):
@@ -265,7 +281,8 @@ _TEST_FIELDS = {
 def search_tests(q, measured_from, measured_before, limit, offset, *,
                  battery_id=None, provider_id=None, run_id=None, kind=None, saturated=None,
                  start_voltage_gt=None, start_voltage_lt=None, end_voltage_gt=None, end_voltage_lt=None,
-                 start_voltage_gte=None, start_voltage_lte=None, end_voltage_gte=None, end_voltage_lte=None):
+                 start_voltage_gte=None, start_voltage_lte=None, end_voltage_gte=None, end_voltage_lte=None,
+                 comparison_only=False, after_id=None):
     predicates, params = [], []
     if q.strip():
         condition, terms = search_condition(q, _TEST_FIELDS)
@@ -296,13 +313,30 @@ def search_tests(q, measured_from, measured_before, limit, offset, *,
     if kind:
         predicates.append("fp.is_run_end = %s")
         params.append(kind == "run_end")
-    # A run ending's end_voltage is the final OCV, not a test's end voltage.
-    if any(value is not None for _, value in voltages):
-        predicates.append("NOT fp.is_run_end")
-    sql = _CATALOG.format(extra="")
+    if comparison_only:
+        # Walk the primary key for selection. Only a run-scoped selection needs
+        # to compute the window over all run endings.
+        sql = _COMPARISON
+        if q.strip() or run_id or saturated is not None:
+            sql += _TEST_DETAILS
+        if q.strip():
+            sql += _TEST_NAMES
+        if run_id:
+            sql += _TEST_RUNS
+        predicates.append(_CAN_PLOT)
+        if after_id is not None:
+            predicates.append("fp.pair_id > %s")
+            params.append(str(after_id))
+        order = "fp.pair_id"
+    else:
+        sql = _CATALOG.format(extra="")
+        # A run ending's end_voltage is the final OCV, not a test's end voltage.
+        if any(value is not None for _, value in voltages):
+            predicates.append("NOT fp.is_run_end")
+        order = "fp.measured_at DESC NULLS LAST, fp.pair_id"
     if predicates:
         sql += " WHERE " + " AND ".join(predicates)
-    sql += " ORDER BY fp.measured_at DESC NULLS LAST, fp.pair_id LIMIT %s OFFSET %s"
+    sql += " ORDER BY " + order + " LIMIT %s OFFSET %s"
     return _rows(sql, params + [limit, offset])
 
 
@@ -364,3 +398,15 @@ def list_providers(q, limit, offset, *, provider_id=None):
         sql += " WHERE " + condition
     sql += " GROUP BY provider_id, provider_name ORDER BY lower(provider_name), provider_id LIMIT %s OFFSET %s"
     return _rows(sql, params + [limit, offset])
+
+
+def find_spectrum_files(pair_ids):
+    """Fetch only the fields needed for MAT reads, closing the connection before parsing."""
+    rows = _rows("""
+        SELECT fp.pair_id, fp.data_path, h.data_filename,
+               CASE WHEN fp.is_run_end THEN 'run_end' ELSE 'measurement' END AS record_kind
+        FROM file_pairs fp
+        LEFT JOIN test_headers h USING (pair_id)
+        WHERE fp.pair_id = ANY(%s::uuid[])
+    """, ([str(pair_id) for pair_id in pair_ids],))
+    return {str(row["pair_id"]): row for row in rows}
