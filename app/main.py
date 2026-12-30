@@ -14,9 +14,12 @@ from pathlib import Path
 from io import BytesIO
 
 import psycopg2
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, UploadFile
 
-from app.mat_header import mat_export
+from app import upload_limits
+from app.mat_worker import MatWorkerError, parse_mat, read_impedance
+from app.upload_form import UploadRoute, check_stream
+from app.upload_storage import pair_paths
 from app.search import SearchError
 from app.database import (
     get_db_connection, search_tests, find_test,
@@ -55,6 +58,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+uploads = APIRouter(route_class=UploadRoute)
 
 
 @app.exception_handler(SearchError)
@@ -133,7 +137,13 @@ def validate_nested_test(device, test):
                 raise HTTPException(400, f"{path} requires a value and optional text unit")
 
 
-@app.post("/upload-mat")
+@app.get("/upload-limits")
+def file_limits():
+    return {"max_data_bytes": upload_limits.MAX_DATA_BYTES,
+            "max_metadata_bytes": upload_limits.MAX_METADATA_BYTES}
+
+
+@uploads.post("/upload-mat")
 def upload_mat_files(
     data_file: Annotated[list[UploadFile], File()],
     location: Annotated[str, Form()] = "",
@@ -176,10 +186,13 @@ def upload_mat_files(
 
 
 def upload_mat(data_file: UploadFile, defaults=None):
+    check_stream("data_file", data_file.file)
     filename = original_name(data_file, "")
     try:
-        header, is_run_end = mat_export(filename, data_file.file, defaults)
+        header, is_run_end = parse_mat(filename, data_file.file, defaults)
         content = json.dumps(header, indent=2, allow_nan=False).encode("utf-8")
+    except MatWorkerError as exc:
+        raise HTTPException(503, "MAT reader unavailable or timed out. Please retry.") from exc
     except TypeError as exc:
         raise HTTPException(400, "Unsupported MAT value in the generated header") from exc
     except ValueError as exc:
@@ -189,7 +202,7 @@ def upload_mat(data_file: UploadFile, defaults=None):
         return store_file_pair(metadata, data_file, is_run_end=is_run_end)
 
 
-@app.post("/upload-pair")
+@uploads.post("/upload-pair")
 def upload_file_pair(
     metadata_file: UploadFile = File(...),
     data_file: UploadFile = File(...),
@@ -197,7 +210,12 @@ def upload_file_pair(
     return store_file_pair(metadata_file, data_file)
 
 
+app.include_router(uploads)
+
+
 def store_file_pair(metadata_file: UploadFile, data_file: UploadFile, *, is_run_end=False):
+    check_stream("data_file", data_file.file)
+    check_stream("metadata_file", metadata_file.file)
     metadata_content = metadata_file.file.read()
     try:
         metadata = json.loads(metadata_content)
@@ -272,11 +290,7 @@ def store_file_pair(metadata_file: UploadFile, data_file: UploadFile, *, is_run_
 
     if nested:
         # Never use instrument-provided identifiers as filesystem paths.
-        target_dir = UPLOAD_DIR / "pairs"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        token = uuid4().hex
-        metadata_path = target_dir / f"{token}_header.json"
-        data_path = target_dir / f"{token}_data.bin"
+        metadata_path, data_path = pair_paths(UPLOAD_DIR, uuid4().hex)
     else:
         target_dir = UPLOAD_DIR / instrument_name / measured_at.date().isoformat()
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -370,6 +384,11 @@ def catalog():
     return FileResponse(Path(__file__).with_name("catalog.html"))
 
 
+@app.get("/assets/nyquist.js", include_in_schema=False)
+def nyquist_script():
+    return FileResponse(Path(__file__).with_name("nyquist.js"), media_type="text/javascript")
+
+
 SearchQuery = Annotated[str, Query(max_length=1000)]
 PageLimit = Annotated[int, Query(ge=1, le=100)]
 PageOffset = Annotated[int, Query(ge=0)]
@@ -452,6 +471,26 @@ def test_detail(pair_id: UUID):
     record["header_filename"] = record["header_filename"] or Path(metadata_path).name
     record["data_filename"] = record["data_filename"] or Path(data_path).name
     return record
+
+
+@app.get("/tests/{pair_id}/impedance")
+def impedance(pair_id: UUID):
+    """Return original signed Z values in ohms. The chart plots -Im(Z)."""
+    record = require_test(pair_id)
+    if record["record_kind"] == "run_end":
+        raise HTTPException(422, "This final state has no impedance spectrum.")
+    path = stored_file(record["data_path"])
+    if not (record["data_filename"] or path.name).lower().endswith(".mat"):
+        raise HTTPException(422, "An impedance diagram requires a MAT file.")
+    try:
+        with path.open("rb") as stream:
+            return read_impedance(stream)
+    except MatWorkerError as exc:
+        raise HTTPException(503, "MAT reader unavailable or timed out. Please retry.") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(404, "File unavailable") from exc
 
 
 @app.get("/tests/{pair_id}/files/{kind}")

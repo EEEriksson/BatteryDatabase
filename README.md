@@ -17,7 +17,7 @@ for the Tests tab include the following.
 
 ```text
 provider:Samsung AND (type:Charge OR type:Discharge)
-provider:Husqvarna AND family:NMC622
+provider:Uppsala AND family:NMC622
 family:NMC622 OR (batch:GJ3T AND serial:2)
 operator:"Lars Eriksson" AND saturated:false
 kind:run_end AND battery:Sam33G3-1
@@ -41,8 +41,11 @@ Paired uploads preserve the supplied header. MAT-only uploads generate one.
   whose provider is unknown. GET /providers/{provider_id} and
   /batteries/{battery_id} return summaries with counts and dates.
 - GET /tests/{pair_id} returns the indexed fields and parsed header.
+- GET /tests/{pair_id}/impedance reads the selected MAT file in the isolated
+  worker and returns signed `real`, `imag` and optional `frequency_hz` arrays.
 - GET /tests/{pair_id}/files/header and /files/data under the same test return attachments.
 - POST /upload-pair returns pair_id on success.
+- GET /upload-limits returns the active per-file limits in bytes.
 - POST /upload-mat accepts one or more data_file parts. A single upload returns
   pair_id on success. A batch returns results in selection order with a filename,
   status and either pair_id or error detail for each file.
@@ -50,13 +53,61 @@ Paired uploads preserve the supplied header. MAT-only uploads generate one.
 Run unit tests with `python -m unittest discover -s tests` on Python 3.11+
 with requirements installed. After upgrading, verify a legacy pair and a new pair
 through the catalog. Compare both downloads with their originals.
+Run `node --test tests/nyquist.test.js` to check the chart geometry and gestures.
+
+### Nyquist diagram
+
+Open a MAT measurement in the catalog to see its impedance spectrum. The
+horizontal axis is Re(Z) and the vertical axis is −Im(Z), with equal scale
+on both axes by default. Values are treated as ohms and small spectra display in
+milliohms. The files do not explicitly declare impedance units. Colors run
+from low to high frequency on a logarithmic scale where frequencies are
+available. Hover, tap or use the arrow keys to inspect a point.
+
+- Scroll over the plot or pinch to zoom at the pointer or gesture center.
+  Drag to pan, or hold Shift and drag a rectangle to zoom into it.
+- **+** zooms in on the selected point and **−** zooms out. The same keys
+  work when the diagram has focus. Use **Expand diagram** for a larger view.
+- **Axes** sets the limits in the displayed units. With **Equal scale** on,
+  the plot extends one range as needed to preserve the shape of the spectrum.
+  Clear the checkbox to use the exact limits on both axes independently.
+- **Fit**, double-click or the **0** key restores the full spectrum with equal scales.
+
+The reader uses `EIS_n.EIS` and `EIS_n.theFreqs`, or rows 1 and 3 of the
+legacy MATLAB `Nyquist` matrix. It preserves acquisition order and accepts
+up to 10,000 points within the worker response byte limit. Unsupported files
+still have details and downloads. State-only records have no spectrum.
+To link to a test directly, append `#tests?test_id=<pair_id>` to the catalog URL.
 
 ### Upload MAT files
 
 Select **Upload test → MAT files · generate JSON** and choose one or more
 Clarity or Sense exports. Each file creates a separate record with a downloadable
-JSON header and original MAT. If a batch partly succeeds, retry only the
-files listed as failed.
+JSON header and original MAT. There is no application cap on the number of MAT
+files selected. The browser uploads one at a time, shows progress and lets you
+stop after the current file. Continue with the remaining files while the page
+is open and the same selection is in place. Download the results before
+reloading. If a reply was lost, check the catalog for that file before retrying
+to avoid duplicate measurements.
+
+The default size limits are **64 MiB per measurement** (including a MAT or
+paired data file) and **1 MiB per JSON header**. Set `MAX_DATA_BYTES` and
+`MAX_METADATA_BYTES` in `.env` and run `docker compose up -d --build` to change
+them. Oversized file parts stop the HTTP request with status 413 before the
+handler stores anything. A direct multipart request can contain many MAT files.
+It needs temporary space for the batch, and one oversized part rejects the
+request. Prefer one request per file for large imports. The UI skips oversized
+files and continues with the remaining selection.
+
+Compose runs SciPy in `mat-worker`, a non-root, read-only container on a
+private network with the API. It has no database credentials or uploads mount.
+Each file gets a fresh process with a 15-second deadline. Memory limits also
+apply to expanded arrays, so a highly compressed file can fail even if it is
+within the upload limit. If this service is unavailable the API returns 503 for
+a single MAT import. The paired route does not use this service. Outside
+Compose, an unset `MAT_WORKER_URL` selects a development subprocess that shares
+the host filesystem. Treat downloaded originals as trusted only if you know
+their source.
 
 The optional fields `location`, `operator`, `procedure_name`, `description`,
 `project` and `comment` fill missing values in each header's `test` object.
@@ -90,7 +141,8 @@ paired upload with an explicit offset.
   export or the form.
 - `NMC622-LD17` retains its entire label. The parser treats `NMC622` as the
   family and provisionally reads `LD17` as the internal serial. The catalog
-  uses Husqvarna as the local provider for this specific label. The actual
+  uses Uppsala as the local provider for this specific battery from the CC1
+  export. The MCC filename segment is shared by other instruments. The actual
   cell manufacturer and capacity remain unspecified unless supplied.
 - `Lix` and `Lix2` select linear and logarithmic spacing. Separation comes
   from `n_sep`, points per decade from `nfPDec`, and duration from `TestTime`.
@@ -172,7 +224,7 @@ existing nested JSONB headers on startup.
 With PostgreSQL 16 configured, set `TEST_POSTGRES=1` to include integration
 tests. Each test uses its own schema and rolls back all writes. Tests using
 the private MAT samples skip when they are absent. Run the following command
-after building the API and starting the database.
+after building the API and starting the database and MAT worker.
 
 ```sh
 docker compose run --rm --no-deps -T -e TEST_POSTGRES=1 -v "./tests:/app/tests:ro" -v "./data:/app/data:ro" api python -m unittest discover -s tests -v
@@ -209,6 +261,70 @@ docker compose ps
 ```
 
 Open [the local API docs](http://localhost:8000/docs). Use `POST /upload-pair` to submit the JSON header as `metadata_file` and the measurement file as `data_file`. The test user seeded on startup is `alice` with UUID `11111111-1111-1111-1111-111111111111`. Verify the upload through the instrument lookup and check its `measured_at` field.
+
+## Upload directories
+
+MAT imports and nested JSON pairs now use the first three characters of a
+random token to spread files across up to 4,096 directories. For example,
+`uploads/pairs/ab/c/` contains the header and data of tokens beginning with
+`abc`. Existing paths continue to work. The older flat JSON format retains
+its instrument and date directories.
+
+To organize earlier generated pairs on another installation, first build
+the updated images and ensure PostgreSQL is running. During a maintenance
+window, stop imports and wait for any active backup to finish. Run the
+following from the deployment directory. Check each result before continuing.
+
+```sh
+docker compose build api mat-worker backup
+docker compose stop api backup
+docker compose run --rm --no-deps backup now
+docker compose run --rm --no-deps api python -m app.upload_storage
+docker compose run --rm --no-deps api python -m app.upload_storage --apply
+docker compose up -d
+docker compose run --rm --no-deps backup now
+```
+
+The preview reports how many pairs would move. The migration keeps originals
+until the database commits, verifies the files and preserves IDs. It leaves
+unreferenced files alone. If interrupted after commit, a duplicate old file
+may remain. Confirm paths before cleaning up any duplicate.
+
+## Automatic backups and restore checks
+
+The Compose `backup` service runs when the stack is up. It takes the first
+snapshot when none exists, then takes a snapshot every 24 hours and keeps
+seven verified recovery points by default. After downtime it catches up when
+due. Each has a fresh PostgreSQL dump, checksums and a complete uploads tree
+including unreferenced files. Unchanged uploads share space between snapshots
+using hard links, separate from the live files. This also works across the
+directory migration. If the disk cannot create hard links, uploads are copied.
+Check the `linked` and `copied` counts in the backup log. Treat backups as
+read-only because modifying a shared file affects every copy linked to it.
+
+The service still checks every backed-up file, restores each dump in a temporary
+database, verifies file references and compares JSON headers to the restored
+records before marking the snapshot verified.
+
+The default destination is `./backups` and is ignored by Git. **A backup on
+the same drive cannot protect against drive failure.** Set `BACKUP_DIR` to a
+separate mounted drive outside `uploads/` on the server. Protect that directory
+like the original measurements. Allow space for distinct files, the retained
+dumps and manifests, a new snapshot, temporary indexes and a temporary
+database. Configure `BACKUP_KEEP` and
+`BACKUP_INTERVAL_HOURS` in `.env`. Apply changes with `docker compose up -d --build`.
+
+Check service health and the latest result, then optionally verify the newest
+backup again or take a fresh snapshot after a large import.
+
+```sh
+docker compose ps backup
+docker compose logs --tail 20 backup
+docker compose run --rm --no-deps backup verify
+docker compose run --rm --no-deps backup now
+```
+
+See [backup recovery instructions](backup/README.md) for restoring into a fresh environment.
 
 ## Set up the home server
 

@@ -95,6 +95,57 @@ dialog .close{border:none}
 #detail a,.file{justify-content:start;gap:14px;padding:14px;border:1px solid var(--line);border-radius:10px;margin:10px 0}
 #detail a svg:last-child{margin-left:auto;color:var(--blue)}
 #detail small,.file small{display:block;font-size:13px;font-weight:400;overflow-wrap:anywhere}
+#detail:not(.plotLarge):has(#spectrum:not([hidden])){width:min(740px,100%)}
+#detail.plotLarge[open]{display:flex;flex-direction:column;width:100%;max-width:100%;padding-block:12px}
+#detail.plotLarge>:not(.row,#title,#spectrum){display:none}
+#detail.plotLarge>.row{position:absolute;top:8px;right:16px}
+#detail.plotLarge #detailKind{display:none}
+#detail.plotLarge h2{margin:0 40px 0 0;font-size:17px;line-height:30px}
+#detail.plotLarge :is(#spectrum,#plotBody){display:flex;flex-direction:column;flex:1}
+#detail.plotLarge #spectrum{margin:8px 0 0;padding-block:12px}
+#detail.plotLarge #plot{flex:1 0 282px;min-height:0}
+#spectrum{margin:18px 0 24px;border:1px solid var(--line);border-radius:12px;padding:16px}
+#spectrum .row{flex-wrap:wrap}
+#spectrum small{font-variant-numeric:tabular-nums}
+#plotTools{display:flex;gap:4px;flex-wrap:wrap}
+#plotTools button{min-width:32px;min-height:32px;padding:0 10px;font-size:14px}
+#plotTools :is(#zoomIn,#zoomOut){font-size:18px}
+#plotTools #expandPlot{padding:0 6px}
+#axisForm{margin-top:10px;padding:12px;background:#f5f8fc;border-radius:8px;color:var(--sub);font-size:13px}
+#axisRanges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+#axisRanges input{display:block;width:100%;border-radius:6px;border:1px solid #cbd4e2;color:var(--ink);padding:6px;margin-top:3px;font-variant-numeric:tabular-nums}
+#axisForm .row{margin-top:10px}
+#axisForm input[type=checkbox]{vertical-align:middle;accent-color:var(--blue)}
+#axisForm button{min-height:32px;padding:0 14px}
+#axisError,#scaleNotice{color:#964300}
+#plot{display:block;width:100%;height:auto;margin:8px 0;outline-offset:3px;user-select:none;touch-action:none;
+  /* Dark arms with a white edge, leaving the selected sample visible in the center. */
+  cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' stroke-linecap='round'%3E%3Cpath d='M16 2V8M16 24V30M2 16H8M24 16H30' stroke='white' stroke-width='4'/%3E%3Cpath d='M16 2V8M16 24V30M2 16H8M24 16H30' stroke='%2317243a' stroke-width='2'/%3E%3C/svg%3E") 16 16,default}
+@media(forced-colors:active){#plot{cursor:default}}
+#plot:focus:not(:focus-visible){outline:none}
+#plot.dragging{cursor:grabbing}
+#plot>*{pointer-events:none}
+#plot text{fill:var(--sub);stroke:none;font-variant-numeric:tabular-nums}
+#frequencyKey{display:flex;align-items:center;justify-content:center;gap:9px;color:var(--sub);font-size:12px}
+#frequencyKey i{height:6px;border-radius:4px;width:min(34%,150px);background:linear-gradient(90deg,#6540c8,#216fd0,#008475)}
+#reading{display:flex;align-items:center;justify-content:space-around;gap:10px;flex-wrap:wrap;padding:11px 6px;min-height:55px;background:#f5f8fc;border-radius:8px;margin-top:14px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+#reading span{text-align:center}
+#reading b{display:block;font-size:12px;font-weight:500;color:var(--sub)}
+#detail #plotHelp{margin-top:8px;font-size:12px;text-align:center}
+@media(min-width:501px) and (max-height:850px){
+  #detail{padding-block:14px}
+  #detail h2{margin-top:4px;font-size:20px}
+  #info{margin:4px 0 10px}
+  #links{margin-bottom:10px}
+  #spectrum{margin-top:10px;padding-block:12px}
+  #reading{margin-top:8px;padding-block:8px}
+}
+@media(max-width:500px){
+  #detail{padding:16px}
+  #spectrum{padding:10px}
+  #axisRanges{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #reading{font-size:12px;gap:6px}
+}
 dl{display:grid;grid-template-columns:45% 1fr;margin:10px 0 24px}
 dt,dd{margin:0;padding:8px 0;border-bottom:1px solid #edf0f5}
 dt{color:var(--sub);padding-right:8px}dt:first-letter{text-transform:uppercase}
@@ -104,6 +155,9 @@ pre{white-space:pre-wrap;padding:14px;background:#f6f8fb;border-radius:10px}
 .file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .file:has(:valid){border-style:solid;border-color:#95b9ac;background:#f6fcf9}
 #pair button{width:100%;margin-top:18px}
+#uploadLimits:not(:empty){display:block;margin:-12px 0 16px;font-size:13px}
+#batchProgress{width:100%;accent-color:var(--blue)}
+#batchLog{display:inline-flex;margin-top:8px;color:var(--blue);font-size:13px}
 #uploadMode,.testInputs :is(input,textarea,select){width:100%;font:inherit;color:inherit;background:white;padding:9px 10px;border:1px solid #cbd4e2;border-radius:8px;margin-top:4px}
 #testDefaults{border:none;margin:18px 0 0;padding:0;min-width:0}
 #testDefaults legend{font-weight:600;padding:0}
@@ -186,7 +240,39 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <footer><span id="status" role="status">Loading…</span><div class="row"><button id="prev" aria-label="Previous page"><i data-icon="back"></i>Previous</button><button id="next" aria-label="Next page">Next<i data-icon="right"></i></button></div></footer>
 </article></main>
 <dialog id="detail" aria-labelledby="title"><div class="row"><strong id="detailKind">Test details</strong><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
-<h2 id="title"></h2><p id="info"></p><div id="links"></div><a id="headerLink" download></a><a id="dataLink" download></a>
+<h2 id="title"></h2><p id="info"></p><div id="links"></div>
+<section id="spectrum" aria-labelledby="plotTitle" hidden>
+  <div class="row">
+    <div><h3 id="plotTitle">Nyquist diagram</h3><small><span id="plotStatus" role="status"></span><span id="scaleNotice" hidden> · Independent scales</span></small></div>
+    <div id="plotTools" hidden>
+      <button id="zoomOut" aria-label="Zoom out" title="Zoom out (−)">−</button>
+      <button id="zoomIn" aria-label="Zoom in at selected point" title="Zoom in at selected point (+)">+</button>
+      <button id="fitPlot" title="Restore the full spectrum and equal scales (0)">Fit</button>
+      <button id="editAxes" aria-controls="axisForm" aria-expanded="false">Axes</button>
+      <button id="expandPlot" aria-label="Expand diagram" title="Expand diagram"><i data-icon="expand"></i></button>
+    </div>
+  </div>
+  <div id="plotBody" hidden>
+    <form id="axisForm" hidden>
+      <div id="axisRanges">
+        <label>Re(Z) min (<span></span>)<input type="number" step="any" required></label>
+        <label>Re(Z) max (<span></span>)<input type="number" step="any" required></label>
+        <label>−Im(Z) min (<span></span>)<input type="number" step="any" required></label>
+        <label>−Im(Z) max (<span></span>)<input type="number" step="any" required></label>
+      </div>
+      <div class="row">
+        <label><input id="equalAxes" type="checkbox" checked> Equal scale (extends one range if needed)</label>
+        <button class="primary" type="submit">Apply</button>
+      </div>
+      <div id="axisError" role="alert"></div>
+    </form>
+    <svg id="plot" tabindex="0" role="img" aria-label="Impedance spectrum with inverted imaginary axis" aria-describedby="plotHelp"></svg>
+    <div id="frequencyKey"><span id="lowFreq"></span><i></i><span id="highFreq"></span></div>
+    <output id="reading" aria-live="off"></output>
+    <small id="plotHelp">Scroll or pinch to zoom · Drag to pan · Shift + drag to zoom into a box<br>Hover, tap or use the arrow keys to inspect a point.</small>
+  </div>
+</section>
+<a id="headerLink" download></a><a id="dataLink" download></a>
 <div id="fields"></div><details><summary>JSON header</summary><pre id="metadata"></pre></details></dialog>
 <dialog id="upload" aria-labelledby="uploadTitle"><div class="row"><h2 id="uploadTitle">Upload test</h2><button class="close icon" aria-label="Close"><i data-icon="close"></i></button></div>
 <label for="uploadMode">Upload format</label>
@@ -195,6 +281,7 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <option value="mat">MAT files · generate JSON</option>
 </select>
 <p id="uploadHint">Select the two files from the same battery test.</p>
+<small id="uploadLimits"></small>
 <form id="pair">
 <label class="file"><i data-icon="file"></i><span>JSON header<small>Choose a .json file</small></span><input type="file" name="metadata_file" required accept=".json,application/json"></label>
 <label class="file"><i data-icon="wave"></i><span>Measurement data<small>Choose a data file</small></span><input type="file" name="data_file" required></label>
@@ -230,10 +317,17 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 </div>
 </details>
 <div role="status" id="batchSummary"></div>
-<div role="alert" id="error"></div><button class="primary">Upload test</button></form></dialog>
+<progress id="batchProgress" aria-label="Files processed" hidden></progress>
+<div role="alert" id="error"></div>
+<a id="batchLog" download="upload-results.json" hidden><i data-icon="download"></i>Download results for all files</a>
+<button class="primary">Upload test</button>
+<button id="stopBatch" type="button" hidden>Stop after this file</button></form></dialog>
+<script src="/assets/nyquist.js"></script>
 <script>
 const $ = id => document.getElementById(id)
 const paths = {
+  expand:'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5',
+  shrink:'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
   search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
   plus:'M12 4v16M4 12h16', close:'M5 5l14 14M5 19L19 5',
   filter:'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8M7 4v4m10 2v4m-8 2v4',
@@ -261,7 +355,9 @@ async function request(url, options) {
   const response = await fetch(url,options)
   if (!response.ok) {
     const body = await response.json().catch(()=>({}))
-    throw Error(typeof body.detail === 'string' ? body.detail : 'Request failed ('+response.status+')')
+    const error=Error(typeof body.detail === 'string' ? body.detail : 'Request failed ('+response.status+')')
+    error.status=response.status
+    throw error
   }
   return response.json()
 }
@@ -300,6 +396,17 @@ function runPath(t){
 function voltage(item){
   return typeof item?.value==='number' ? item.value.toFixed(4)+' '+(item.unit ?? 'V') : value(item)
 }
+function testBookmark(id){
+  const [page,params]=location.hash.slice(1).split('?')
+  const options=new URLSearchParams(params)
+  if(id) options.set('test_id',id)
+  else {
+    if(options.get('test_id')!==$('detail').dataset.testId) return
+    options.delete('test_id')
+  }
+  history.replaceState(null,'','#'+(page||'tests')+(options.size?'?'+options:''))
+}
+$('detail').addEventListener('close',()=>{ if(!$('detail').open) testBookmark(null) })
 async function show(id) {
   const current=++selected
   try {
@@ -343,6 +450,9 @@ async function show(id) {
     $('detail').querySelector('details').open=false
     $('detail').showModal()
     $('detail').scrollTop=0
+    $('detail').dataset.testId=id
+    testBookmark(id)
+    nyquist.show(t,request)
   } catch(e) { $('status').textContent=e.message }
 }
 
@@ -489,6 +599,9 @@ async function route(){
   $('toggle').setAttribute('aria-expanded','false')
   $('filters').reset()
   try{
+    const testID=requested.get('test_id')
+    if(pageName==='tests' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(testID))
+      await show(testID)
     if(scope.has('provider_id') || scope.has('unassigned')){
       const provider=scope.has('provider_id') ? await request('/providers/'+encodeURIComponent(scope.get('provider_id'))) : null
       if(current!==routeRevision) return
@@ -594,20 +707,56 @@ start.onchange=end.onchange=()=>{
 $('filters').onreset=()=>{end.min=start.max='';queueMicrotask(filter)}
 window.addEventListener('hashchange',route)
 for(const button of document.querySelectorAll('.close')) button.onclick=()=>button.closest('dialog').close()
-const uploadButton=$('pair').querySelector('button')
+const uploadButton=$('pair').querySelector('.primary')
 const fileInputs=$('pair').querySelectorAll('input[type=file]')
+let uploadLimits, batchResults=[]
+function fileSize(bytes){
+  if(bytes%1048576===0) return bytes/1048576+' MiB'
+  if(bytes%1024===0) return bytes/1024+' KiB'
+  return bytes.toLocaleString()+' bytes'
+}
+function showLimits(){
+  if(!uploadLimits) return
+  const {max_data_bytes:data,max_metadata_bytes:header}=uploadLimits
+  $('uploadLimits').textContent=$('uploadMode').value==='mat'
+    ? 'Up to '+fileSize(data)+' per MAT file. Files upload one at a time.'
+    : 'Up to '+fileSize(header)+' for JSON and '+fileSize(data)+' for measurement data.'
+}
+function checkSize(file,field){
+  if(!uploadLimits) return
+  const max=field==='metadata_file' ? uploadLimits.max_metadata_bytes : uploadLimits.max_data_bytes
+  if(file.size>max) return 'File exceeds the '+fileSize(max)+' limit.'
+}
 function updateUploadButton(){
   const count=$('matFiles').disabled ? 0 : $('matFiles').files.length
-  uploadButton.textContent=count>1 ? 'Upload '+count+' files' : 'Upload test'
+  uploadButton.textContent=count && batchResults.length
+    ? 'Continue with '+countLabel(count-batchResults.length,'remaining file','remaining files')
+    : count>1 ? 'Upload '+count+' files' : 'Upload test'
 }
 function clearUploadResult(){
   $('error').textContent=''
   $('batchSummary').textContent=''
+  const log=$('batchLog')
+  if(log.href) URL.revokeObjectURL(log.href)
+  log.removeAttribute('href')
+  log.hidden=true
 }
-$('add').onclick=()=>{clearUploadResult();$('upload').showModal()}
+$('add').onclick=()=>{
+  clearUploadResult()
+  $('upload').showModal()
+  request('/upload-limits',{cache:'no-store'}).then(limits=>{
+    uploadLimits=limits
+    showLimits()
+  }).catch(()=>{
+    // The server still enforces the limits if the hint cannot be loaded.
+    uploadLimits=null
+    $('uploadLimits').textContent=''
+  })
+}
 $('uploadMode').onchange=()=>{
   const mat=$('uploadMode').value==='mat'
   clearUploadResult()
+  showLimits()
   $('testDefaults').disabled=$('testDefaults').hidden=!mat
   $('batteryDefaults').hidden=!mat
   for(const field of $('batteryDefaults').querySelectorAll('input,select')) field.disabled=!mat
@@ -624,38 +773,99 @@ for(const input of fileInputs){
   const label=input.parentElement.querySelector('small'),hint=label.textContent
   input.onchange=()=>{
     clearUploadResult()
+    if(input===$('matFiles')) batchResults=[]
     const files=input.files
     label.textContent=files.length>1 ? files.length+' files selected' : files[0]?.name ?? hint
     updateUploadButton()
   }
   $('pair').addEventListener('reset',()=>label.textContent=hint)
 }
+$('pair').addEventListener('reset',()=>batchResults=[])
+async function uploadBatch(files,body){
+  const total=files.length, first=batchResults.length
+  const stop=$('stopBatch'), progress=$('batchProgress')
+  let stopped=false
+  stop.onclick=()=>{
+    stopped=true
+    stop.disabled=true
+    stop.textContent='Finishing current file…'
+  }
+  progress.max=total
+  progress.hidden=stop.hidden=false
+  uploadButton.hidden=true
+  try{
+    for(let i=first;i<total && !stopped;i++){
+      const file=files[i]
+      progress.value=i
+      $('batchSummary').textContent='Uploading '+(i+1)+' of '+total+' · '+file.name
+      const problem=checkSize(file,'data_file')
+      if(problem){
+        batchResults.push({filename:file.name,status:'error',detail:problem})
+        // Even a selection of thousands of oversized files should stay responsive.
+        if(i%50===0) await new Promise(resolve=>setTimeout(resolve,0))
+        continue
+      }
+      body.set('data_file',file)
+      try{
+        const result=await request('/upload-mat',{method:'POST',body})
+        batchResults.push({filename:file.name,...result})
+      }catch(error){
+        // A dropped reply might follow a successful commit. Never resend it automatically.
+        const uncertain=!error.status || error.status>=500
+        batchResults.push({filename:file.name,status:uncertain?'unconfirmed':'error',detail:error.message})
+        if(uncertain || error.status===429) stopped=true
+      }
+    }
+  }finally{
+    progress.hidden=stop.hidden=true
+    uploadButton.hidden=stop.disabled=false
+    stop.textContent='Stop after this file'
+    stop.onclick=null
+  }
+  const remaining=total-batchResults.length
+  const failed=batchResults.filter(item=>item.status!=='success')
+  const saved=batchResults.length-failed.length
+  if(batchResults.slice(first).some(item=>item.status==='success')) $('filters').reset()
+  const results=batchResults.slice()
+  for(let i=results.length;i<total;i++) results.push({filename:files[i].name,status:'not_sent'})
+  if(!remaining){
+    if(failed.length){
+      $('matFiles').value=''
+      $('matFiles').onchange()
+    }else $('pair').reset()
+  }
+  const log=$('batchLog')
+  log.href=URL.createObjectURL(new Blob([JSON.stringify(results,null,2)],{type:'application/json'}))
+  log.hidden=false
+  $('batchSummary').textContent=saved+' of '+total+' files uploaded.'+
+    (remaining ? ' Stopped with '+remaining+' left to send.' : '')+
+    (failed.some(item=>item.status==='unconfirmed') ? ' Check unconfirmed files in the catalog before retrying.' : '')+
+    (failed.length && !remaining ? ' Select only missing files to retry.' : '')
+  const preview=failed.slice(0,8).map(item=>item.filename+' — '+item.detail)
+  if(failed.length>preview.length) preview.push('See the download for all '+failed.length+' issues.')
+  $('error').textContent=preview.join('\n')
+}
 $('pair').onsubmit=async e=>{
   e.preventDefault()
   const mode=$('uploadMode')
+  const files=$('matFiles').files
+  const batch=mode.value==='mat' && files.length>1
+  const controls=[mode,uploadButton,...e.target.querySelectorAll('fieldset,input[type=file],#batteryDefaults :is(input,select)'),$('upload').querySelector('.close')].filter(el=>!el.disabled)
+  // Capture shared fields once without adding the whole file selection to FormData.
+  if(batch) $('matFiles').disabled=true
   const body=new FormData(e.target)
-  const controls=[mode,...e.target.querySelectorAll('button,fieldset,input[type=file],#batteryDefaults :is(input,select)'),$('upload').querySelector('.close')].filter(el=>!el.disabled)
   for(const control of controls) control.disabled=true
   $('upload').oncancel=event=>event.preventDefault()
   uploadButton.textContent='Uploading…'
   clearUploadResult()
   try {
-    const result=await request('/upload-'+mode.value,{method:'POST',body})
-    if(result.results){
-      const failed=result.results.filter(item=>item.status==='error')
-      const saved=result.results.length-failed.length
-      if(saved) $('filters').reset()
-      if(failed.length){
-        $('matFiles').value=''
-        $('matFiles').onchange()
-        $('error').textContent=failed.map(item=>item.filename+' — '+item.detail).join('\n')
-      }else{
-        e.target.reset()
-      }
-      $('batchSummary').textContent=saved+' of '+result.results.length+' files uploaded.'+
-        (failed.length ? ' Select only failed files to retry.' : '')
-      return
+    if(batch) return await uploadBatch(files,body)
+    for(const [field,file] of body){
+      if(!(file instanceof File)) continue
+      const problem=checkSize(file,field)
+      if(problem) throw Error(file.name+' — '+problem)
     }
+    const result=await request('/upload-'+mode.value,{method:'POST',body})
     $('upload').close()
     e.target.reset()
     $('filters').reset()

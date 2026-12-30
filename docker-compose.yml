@@ -1,4 +1,8 @@
 
+x-upload-limits: &upload-limits
+  MAX_DATA_BYTES: ${MAX_DATA_BYTES:-67108864}
+  MAX_METADATA_BYTES: ${MAX_METADATA_BYTES:-1048576}
+
 services:
   # This is your Database
   db:
@@ -15,17 +19,65 @@ services:
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
 
   api:
-    build: .   # This tells Docker to look for your 'Dockerfile' in this folder
+    build: .
     restart: unless-stopped
     ports:
       - "8000:8000"
     env_file: .env
     environment:
-      - DB_HOST=db  # 'db' matches the service name above
+      <<: *upload-limits
+      DB_HOST: db
+      MAT_WORKER_URL: http://mat-worker:8010
+    networks: [default, parsing]
     volumes:
       - ./uploads:/app/uploads
     depends_on:
-      - db
+      db:
+        condition: service_started
+      mat-worker:
+        condition: service_healthy
+
+  mat-worker:
+    build: .
+    init: true
+    command: ["python", "-B", "-m", "app.mat_worker"]
+    restart: unless-stopped
+    environment: *upload-limits
+    networks: [parsing]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "python", "-B", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8010/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+      start_interval: 2s
+
+  backup:
+    build: ./backup
+    init: true
+    restart: unless-stopped
+    depends_on: [api, db]
+    environment:
+      PGHOST: db
+      PGUSER: ${DB_USER}
+      PGDATABASE: ${DB_NAME}
+      PGPASSWORD: ${DB_PASS}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+    volumes:
+      - ./uploads:/app/uploads:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+
+networks:
+  parsing:
+    internal: true
 
 volumes:
   postgres_data:

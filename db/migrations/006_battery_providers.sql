@@ -1,11 +1,15 @@
--- Local supplier information applies to this label only. Leave the recorded
--- manufacturer and the original JSON and MAT files untouched.
-INSERT INTO battery_providers (name) VALUES ('Husqvarna')
+-- The CC1 export identifies this particular battery. Several instruments
+-- use the MCC filename segment. Never assign a supplier from that segment.
+INSERT INTO battery_providers (name) VALUES ('Uppsala')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO battery_provider_overrides (device_label, provider_id)
-SELECT 'NMC622-LD17', provider_id FROM battery_providers WHERE lower(name) = 'husqvarna'
-ON CONFLICT (device_label) DO NOTHING;
+SELECT 'NMC622-LD17', provider_id FROM battery_providers WHERE lower(name) = 'uppsala'
+ON CONFLICT (device_label) DO UPDATE SET provider_id = EXCLUDED.provider_id
+-- Supersede the old seed on existing installations, retaining unrelated custom overrides.
+WHERE battery_provider_overrides.provider_id IN (
+    SELECT provider_id FROM battery_providers WHERE lower(name) = 'husqvarna'
+);
 
 -- Keep the battery ID for existing bookmarks. If separate uploads had already
 -- created the target battery, attach the earlier history to that same battery.

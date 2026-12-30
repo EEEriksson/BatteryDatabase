@@ -63,6 +63,29 @@ class CatalogTests(unittest.TestCase):
                 main.stored_file(path)
             self.assertEqual(error.exception.status_code, 404)
 
+    @patch.object(main, "read_impedance")
+    @patch.object(main, "find_test")
+    def test_spectrum_checks_file_and_fails_independently_of_details(self, find, read):
+        self.root.mkdir()
+        stored = self.root / "sample.bin"
+        stored.write_bytes(b"sample")
+        row = dict(data_filename="sample.MAT", data_path=str(stored), record_kind="measurement")
+        for record, status in (
+            (None, 404), (dict(row, record_kind="run_end"), 422),
+            (dict(row, data_filename="notes.csv"), 422), (dict(row, data_path=__file__), 404),
+        ):
+            find.return_value = record
+            with self.assertRaises(HTTPException) as error:
+                main.impedance(self.pair_id)
+            self.assertEqual(error.exception.status_code, status)
+        read.assert_not_called()
+        find.return_value = row
+        for failure, status in ((ValueError("No spectrum"), 422), (main.MatWorkerError(), 503)):
+            read.side_effect = failure
+            with self.assertRaises(HTTPException) as error:
+                main.impedance(self.pair_id)
+            self.assertEqual(error.exception.status_code, status)
+
     @patch.object(main, "search_tests", return_value=[{"id": 1}, {"id": 2}])
     def test_page(self, search):
         page = main.list_tests("cell", limit=1, offset=4)
@@ -104,7 +127,10 @@ class CatalogTests(unittest.TestCase):
         args, kwargs = save.call_args
         self.assertEqual(args[2], "A/B")
         self.assertEqual(kwargs["measured_at"].hour, 9)
-        self.assertEqual(Path(args[3]).parent, self.root / "pairs")
+        header, data = Path(args[3]), Path(args[4])
+        token = header.name.split("_")[0]
+        self.assertEqual(header.parent, self.root / "pairs" / token[:2] / token[2:3])
+        self.assertEqual(header.parent, data.parent)
 
     @patch.object(main, "get_or_create_cell", return_value="cell")
     @patch.object(main, "get_or_create_instrument", return_value="instrument")

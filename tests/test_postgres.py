@@ -138,7 +138,18 @@ class InstrumentUploadTests(unittest.TestCase):
             self.assertEqual(Path(main.download(row["pair_id"], "data").path).read_bytes(), path.read_bytes())
             self.assertEqual(row["device_project"], "B")
             self.assertEqual(row["age_cycles"], 0)
-        self.assertEqual(sense["provider_name"], "Husqvarna")
+        self.assertEqual(sense["provider_name"], "Uppsala")
+        self.assertEqual(clarity["provider_name"], "Samsung SDI")
+        # Source values are signed. Only the plot negates the imaginary axis.
+        spectrum = main.impedance(sense["pair_id"])
+        self.assertEqual(len(spectrum["real"]), 784)
+        self.assertAlmostEqual(spectrum["frequency_hz"][0], 0.025)
+        self.assertAlmostEqual(spectrum["real"][0], 57.6684898331)
+        self.assertAlmostEqual(spectrum["imag"][0], -15.0347327808)
+        other = main.impedance(clarity["pair_id"])
+        self.assertEqual(len(other["imag"]), 645)
+        self.assertLess(min(other["imag"]), 0)
+        self.assertGreater(max(other["imag"]), 0)
         self.assertIsNone(sense["manufacturer"])
         self.assertNotIn("manufacturer", sense["header"]["device"]["family"])
         self.assertEqual(sense["internal_serial"], "LD17")
@@ -156,10 +167,10 @@ class InstrumentUploadTests(unittest.TestCase):
         self.assertEqual(main.list_tests_by_instrument("Clarity")["count"], 1)
         self.assertEqual(len(main.list_tests("customer:Lab AND cycles:0", saturated=False)["tests"]), 2)
         self.assertEqual(len(main.batteries("family:33G3 OR family:NMC622")["batteries"]), 3)
-        self.assertEqual(len(main.providers("Samsung OR Husqvarna")["providers"]), 2)
-        self.assertEqual(main.list_tests("provider:Husqvarna")["tests"][0]["pair_id"], sense["pair_id"])
-        self.assertEqual(main.batteries("provider:Husqvarna")["batteries"][0]["battery_id"], sense["battery_id"])
-        self.assertEqual(main.providers("provider:Husqvarna")["providers"][0]["battery_count"], 1)
+        self.assertEqual(len(main.providers("Samsung OR Uppsala")["providers"]), 2)
+        self.assertEqual(main.list_tests("provider:Uppsala")["tests"][0]["pair_id"], sense["pair_id"])
+        self.assertEqual(main.batteries("provider:Uppsala")["batteries"][0]["battery_id"], sense["battery_id"])
+        self.assertEqual(main.providers("provider:Uppsala")["providers"][0]["battery_count"], 1)
 
     def save_header(self, device, test, tester="SB3a", *, is_run_end=False):
         header = {"instrument": {"model": "Clarity", "tester_id": tester},
@@ -198,7 +209,7 @@ class InstrumentUploadTests(unittest.TestCase):
     def test_supplier_is_independent_of_manufacturer(self):
         device = {"device_label": "NMC622-LD17", "family": {"value": "NMC622"}}
         first = main.test_detail(self.save_header(device, {}))
-        self.assertEqual(first["provider_name"], "Husqvarna")
+        self.assertEqual(first["provider_name"], "Uppsala")
         self.assertIsNone(first["manufacturer"])
         device["family"]["manufacturer"] = "Example Cells"
         second = main.test_detail(self.save_header(device, {}))
@@ -207,9 +218,9 @@ class InstrumentUploadTests(unittest.TestCase):
         self.assertEqual(second["manufacturer"], "Example Cells")
         self.assertEqual(second["header"]["device"], device)
         self.assertEqual(main.battery_detail(first["battery_id"])["manufacturer"], "Example Cells")
-        self.assertEqual(main.list_tests("manufacturer:Husqvarna")["tests"], [])
-        self.assertEqual(main.batteries("manufacturer:Husqvarna")["batteries"], [])
-        query = 'provider:Husqvarna AND manufacturer:"Example Cells"'
+        self.assertEqual(main.list_tests("manufacturer:Uppsala")["tests"], [])
+        self.assertEqual(main.batteries("manufacturer:Uppsala")["batteries"], [])
+        query = 'provider:Uppsala AND manufacturer:"Example Cells"'
         self.assertEqual([r["pair_id"] for r in main.list_tests(query)["tests"]], [second["pair_id"]])
         self.assertEqual([r["battery_id"] for r in main.batteries(query)["batteries"]], [first["battery_id"]])
 
@@ -231,7 +242,7 @@ class InstrumentUploadTests(unittest.TestCase):
             for path in self.migrations:
                 self.cur.execute(path.read_text())
         linked = main.test_detail(pair)
-        self.assertEqual(linked["provider_name"], "Husqvarna")
+        self.assertEqual(linked["provider_name"], "Uppsala")
         self.assertEqual(linked["battery_id"], old["battery_id"])
         self.assertEqual(linked["header"], old["header"])
         self.assertEqual(Path(main.download(pair, "header").path).read_bytes(), original)
@@ -241,11 +252,28 @@ class InstrumentUploadTests(unittest.TestCase):
         self.assertEqual((provider["battery_count"], provider["measurement_count"], provider["run_end_count"]),
                          (1, 1, 1))
 
+    def test_cc1_correction_preserves_battery_and_unrelated_suppliers(self):
+        self.cur.execute("INSERT INTO battery_providers(name) VALUES ('Husqvarna') RETURNING provider_id")
+        old_provider = self.cur.fetchone()[0]
+        self.cur.execute("UPDATE battery_provider_overrides SET provider_id=%s WHERE device_label='NMC622-LD17'",
+                         (old_provider,))
+        pair = self.save_header({"device_label": "NMC622-LD17"}, {}, tester="CC1")
+        other = self.save_header({"device_label": "Other", "manufacturer": "Husqvarna"}, {}, tester="CC1")
+        before = main.test_detail(pair)
+        self.assertEqual(before["provider_name"], "Husqvarna")
+        for _ in range(2):
+            self.cur.execute((main.MIGRATIONS / "006_battery_providers.sql").read_text())
+        after = main.test_detail(pair)
+        self.assertEqual(after["provider_name"], "Uppsala")
+        self.assertEqual(after["header"], before["header"])
+        self.assertEqual(after["battery_id"], before["battery_id"])
+        self.assertEqual(main.test_detail(other)["provider_id"], old_provider)
+
     def test_supplier_upgrade_handles_an_existing_provider_record(self):
         self.cur.execute("DELETE FROM battery_provider_overrides")
         device = {"device_label": "NMC622-LD17", "family": {"value": "NMC622"}}
         unknown = self.save_header(device, {})
-        device["family"]["manufacturer"] = "Husqvarna"
+        device["family"]["manufacturer"] = "Uppsala"
         known = main.test_detail(self.save_header(device, {}))
         self.assertNotEqual(main.test_detail(unknown)["battery_id"], known["battery_id"])
         for _ in range(2):
