@@ -1,6 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const {project, navigate, range, gesture, selection, boxRange} = require('../app/nyquist.js')
+const {
+  project, navigate, range, gesture, selection, boxRange, prepareSpectra, spectrumBounds, readSpectra
+} = require('../app/nyquist.js')
 
 const frame = {left:64, top:13, w:600, h:300}
 
@@ -91,4 +93,85 @@ test('box zoom supports reverse drags, negative values and dragging outside the 
   const clipped = selection(frame,start,{x:-20,y:600})
   assert.deepEqual(boxRange(view,clipped),range(-10,5,-10,-5,false))
   assert.equal(boxRange(view,selection(frame,start,{x:516,y:285})),null)
+})
+
+const tests = ['a','b','c'].map(pair_id=>({pair_id,experiment_name:pair_id+'.mat'}))
+const small = {real:[.04,.02],imag:[-.005,.01],frequency_hz:[100,1]}
+const large = {real:[5],imag:[-3],frequency_hz:null}
+
+test('comparison keeps traces in selection order with a shared scale and distinct colors', () => {
+  const {unit,series} = prepareSpectra([
+    {test:tests[0],index:0,data:small},
+    {test:tests[2],index:2,data:large}
+  ],true)
+  assert.equal(unit,'Ω')
+  assert.equal(series.length,2)
+  assert.deepEqual(series[0].points.map(p=>[p.x,p.y,p.freq]),[[.04,.005,100],[.02,-.01,1]])
+  assert.deepEqual(series[1].points.map(p=>[p.x,p.y]),[[5,3]])
+  assert.notEqual(series[0].color,series[1].color)
+  for(const trace of series){
+    assert.ok(trace.color)
+    assert.ok(trace.points.every(p=>p.color===trace.color))
+  }
+})
+
+test('sub-ohm comparisons use milliohms and single-test plots retain their frequency gradient', () => {
+  const entries = [
+    {test:tests[0],index:0,data:small},
+    {test:tests[1],index:1,data:{real:[.015],imag:[-.008],frequency_hz:null}}
+  ]
+  const {unit,series} = prepareSpectra(entries,true)
+  assert.equal(unit,'mΩ')
+  assert.deepEqual(series.map(s=>s.points.map(p=>[p.x,p.y])),[[[40,5],[20,-10]],[[15,8]]])
+  const {points} = prepareSpectra([entries[0]],false).series[0]
+  assert.notEqual(points[0].color,points[1].color)
+  assert.deepEqual(points.map(p=>[p.x,p.y,p.freq]),[[40,5,100],[20,-10,1]])
+})
+
+test('fit covers all visible points with padding and can isolate a single point', () => {
+  const points = [{x:2,y:-8},{x:12,y:4}]
+  const all = spectrumBounds(points)
+  assert.equal(all.equal,true)
+  near(all.cx,7)
+  near(all.cy,-2)
+  assert.ok(all.dx>10 && all.dy>12)
+  const one = spectrumBounds(points.slice(1))
+  near(one.cx,12)
+  near(one.cy,4)
+  for(const span of [one.dx,one.dy]) assert.ok(span>0 && Number.isFinite(span))
+})
+
+test('the isolated reader gets one request at a time and a failed file keeps its original index', async () => {
+  const {signal} = new AbortController()
+  const calls = []
+  let active=0, peak=0
+  async function request(url,options){
+    calls.push([url,options.signal===signal])
+    peak=Math.max(peak,++active)
+    await Promise.resolve()
+    active--
+    if(url==='/tests/b/impedance') throw Error('Unsupported file')
+    return url==='/tests/a/impedance' ? small : large
+  }
+  const {entries,failures} = await readSpectra(tests,request,signal,()=>{})
+  assert.deepEqual(calls,tests.map(t=>['/tests/'+t.pair_id+'/impedance',true]))
+  assert.equal(peak,1)
+  assert.deepEqual(entries.map(e=>[e.index,e.test,e.data]),[[0,tests[0],small],[2,tests[2],large]])
+  assert.deepEqual(failures.map(e=>[e.index,e.test]),[[1,tests[1]]])
+})
+
+test('canceling a comparison stops subsequent MAT reads', async () => {
+  const controller = new AbortController()
+  const calls = []
+  async function request(url){
+    calls.push(url)
+    controller.abort()
+    throw controller.signal.reason
+  }
+  try {
+    await readSpectra(tests,request,controller.signal,()=>{})
+  } catch(error) {
+    assert.equal(error.name,'AbortError')
+  }
+  assert.deepEqual(calls,['/tests/a/impedance'])
 })

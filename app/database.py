@@ -197,6 +197,10 @@ _CATALOG = """
            e.batch, e.device_serial_number, e.device_serial_number AS internal_serial,
            e.production_date, e.age_description,
            e.age_cycles, e.age_unit, e.device_project, e.customer, e.saturated, e.end_voltage,
+           CASE WHEN NOT fp.is_run_end THEN h.start_voltage_v::float8 END AS start_voltage_v,
+           CASE WHEN NOT fp.is_run_end THEN h.end_voltage_v::float8 END AS end_voltage_v,
+           (NOT fp.is_run_end AND lower(right(coalesce(nullif(h.data_filename, ''), fp.data_path), 4))
+               = '.mat') AS can_plot,
            fp.battery_id, b.device_label, b.provider_id, p.name AS provider_name,
            CASE WHEN fp.is_run_end THEN 'run_end' ELSE 'measurement' END AS record_kind,
            r.run_id, r.run_ended_at,
@@ -259,12 +263,24 @@ _TEST_FIELDS = {
 
 
 def search_tests(q, measured_from, measured_before, limit, offset, *,
-                 battery_id=None, provider_id=None, run_id=None, kind=None, saturated=None):
+                 battery_id=None, provider_id=None, run_id=None, kind=None, saturated=None,
+                 start_voltage_gt=None, start_voltage_lt=None, end_voltage_gt=None, end_voltage_lt=None,
+                 start_voltage_gte=None, start_voltage_lte=None, end_voltage_gte=None, end_voltage_lte=None):
     predicates, params = [], []
     if q.strip():
         condition, terms = search_condition(q, _TEST_FIELDS)
         predicates.append(condition)
         params.extend(terms)
+    voltages = (
+        ("h.start_voltage_v > %s", start_voltage_gt),
+        ("h.start_voltage_v < %s", start_voltage_lt),
+        ("h.start_voltage_v >= %s", start_voltage_gte),
+        ("h.start_voltage_v <= %s", start_voltage_lte),
+        ("h.end_voltage_v > %s", end_voltage_gt),
+        ("h.end_voltage_v < %s", end_voltage_lt),
+        ("h.end_voltage_v >= %s", end_voltage_gte),
+        ("h.end_voltage_v <= %s", end_voltage_lte),
+    )
     for condition, value in (
         ("fp.measured_at >= %s", measured_from),
         ("fp.measured_at < %s", measured_before),
@@ -272,6 +288,7 @@ def search_tests(q, measured_from, measured_before, limit, offset, *,
         ("b.provider_id = %s", str(provider_id) if provider_id else None),
         ("r.run_id = %s", str(run_id) if run_id else None),
         ("e.saturated = %s", saturated),
+        *voltages,
     ):
         if value is not None:
             predicates.append(condition)
@@ -279,6 +296,9 @@ def search_tests(q, measured_from, measured_before, limit, offset, *,
     if kind:
         predicates.append("fp.is_run_end = %s")
         params.append(kind == "run_end")
+    # A run ending's end_voltage is the final OCV, not a test's end voltage.
+    if any(value is not None for _, value in voltages):
+        predicates.append("NOT fp.is_run_end")
     sql = _CATALOG.format(extra="")
     if predicates:
         sql += " WHERE " + " AND ".join(predicates)

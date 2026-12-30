@@ -90,8 +90,36 @@ class CatalogTests(unittest.TestCase):
     def test_page(self, search):
         page = main.list_tests("cell", limit=1, offset=4)
         search.assert_called_once_with("cell", None, None, 2, 4, battery_id=None, provider_id=None,
-                                       run_id=None, kind=None, saturated=None)
+                                       run_id=None, kind=None, saturated=None, start_voltage_gt=None,
+                                       start_voltage_lt=None, end_voltage_gt=None, end_voltage_lt=None,
+                                       start_voltage_gte=None, start_voltage_lte=None,
+                                       end_voltage_gte=None, end_voltage_lte=None)
         self.assertEqual(page, {"tests": [{"id": 1}], "has_more": True})
+
+    @patch.object(main, "search_tests", return_value=[])
+    def test_voltage_filters(self, search):
+        for bounds in (
+            dict(start_voltage_gt=0, start_voltage_lt=4.2, end_voltage_gt=-1, end_voltage_lt=3),
+            dict(start_voltage_gte=3.5, start_voltage_lte=3.6, end_voltage_gte=0, end_voltage_lte=0),
+        ):
+            main.list_tests("cell", **bounds)
+            for key, value in bounds.items():
+                self.assertEqual(search.call_args.kwargs[key], value)
+        search.reset_mock()
+        for invalid in ({"start_voltage_gt": 3, "start_voltage_lt": 3},
+                        {"end_voltage_gt": 4.1, "end_voltage_lt": 3.5},
+                        {"start_voltage_gte": 3.6, "start_voltage_lte": 3.5},
+                        {"end_voltage_gte": 0, "end_voltage_lt": 0},
+                        {"start_voltage_gt": 3, "start_voltage_lte": 3},
+                        {"start_voltage_gt": 0, "start_voltage_gte": 1},
+                        {"end_voltage_lt": 1, "end_voltage_lte": 0},
+                        {"start_voltage_lte": float("inf")}, {"end_voltage_gte": float("nan")},
+                        {"start_voltage_lt": float("nan")}, {"end_voltage_gt": float("inf")}):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(HTTPException) as error:
+                    main.list_tests(**invalid)
+                self.assertEqual(error.exception.status_code, 422)
+        search.assert_not_called()
 
     def test_routes(self):
         paths = main.app.openapi()["paths"]

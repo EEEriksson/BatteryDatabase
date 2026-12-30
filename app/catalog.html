@@ -47,6 +47,13 @@ article,dialog{background:white;border:1px solid var(--line);border-radius:15px;
 .criteria .term{flex:3;min-width:200px}
 #advanced p{font-size:13px;margin:9px 0 0}
 #dates{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+#voltages{margin-top:12px}
+#voltages>div{flex:1;min-width:min(100%,320px);display:grid;grid-template-columns:104px minmax(0,1fr);column-gap:8px;align-items:center}
+#voltages label{grid-column:1/-1}
+#voltages .between{grid-template-columns:104px minmax(0,1fr) auto minmax(0,1fr)}
+#voltages span{color:var(--sub);font-size:13px;font-weight:400}
+#voltages>div:not(.between) span{display:none}
+#voltages input{min-width:0}
 #crumbs,#links{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--sub)}
 #crumbs{margin:24px 0 -18px}
 #crumbs a,.entityLink{color:var(--blue);display:inline;text-decoration:none}
@@ -57,6 +64,19 @@ article,dialog{background:white;border:1px solid var(--line);border-radius:15px;
 #searchError{padding:0 20px 14px}
 #advanced + #searchError:not(:empty){padding-top:12px}
 #searchError:empty{display:none}
+#compare:not(:disabled){background:var(--blue);color:white;border-color:var(--blue)}
+#compare:not(:disabled):hover{background:#293fb6}
+#selection{display:flex;align-items:center;gap:12px;padding:10px 20px;background:#f6f8ff;border-top:1px solid var(--line)}
+#picks{flex:1;display:flex;flex-wrap:wrap;gap:6px;max-height:110px;overflow:auto;min-width:0}
+#selection button{min-height:30px;font-size:13px;padding:3px 8px;gap:6px}
+#picks button{max-width:100%;font-weight:500;color:#2b4091;border-color:#d6defc}
+#picks span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#picks svg{width:14px;height:14px}
+.experiment{display:flex;align-items:center;gap:10px}
+.experiment button{min-width:0}
+.experiment input{flex:none;margin:0;width:17px;height:17px;accent-color:var(--blue);cursor:pointer}
+.experiment input:disabled{visibility:hidden}
+tbody tr:has(.experiment input:checked){background:#f3f6ff}
 [aria-expanded=true]{background:var(--pale);color:var(--blue)}
 table{border-collapse:collapse;width:100%;text-align:left}
 th,td{border-top:1px solid #e6eaf0;padding:16px 14px}
@@ -107,6 +127,20 @@ dialog .close{border:none}
 #spectrum{margin:18px 0 24px;border:1px solid var(--line);border-radius:12px;padding:16px}
 #spectrum .row{flex-wrap:wrap}
 #spectrum small{font-variant-numeric:tabular-nums}
+#detail.comparing #expandPlot{display:none}
+#plotLegend{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0 0;max-height:122px;overflow:auto}
+#plotLegend>div{display:flex;max-width:100%;min-width:0}
+#plotLegend button{min-width:0;min-height:32px;font-size:13px;padding:4px 10px;gap:7px}
+#plotLegend button:first-child{border-radius:8px 0 0 8px;overflow-wrap:anywhere}
+#plotLegend button:last-child{border-radius:0 8px 8px 0;margin-left:-1px;padding:0 7px;min-width:32px;color:var(--blue)}
+#plotLegend button[aria-pressed=false]{background:#f5f7fa;color:var(--sub);text-decoration:line-through}
+#plotLegend button[aria-pressed=false] i{opacity:.35}
+#plotLegend button[aria-pressed=true]:hover{border-color:var(--series)}
+#plotLegend button:disabled{opacity:1}
+#plotLegend i{height:10px;width:10px;border-radius:50%;background:var(--series);flex:none}
+#plotLegend span{font-weight:400;color:var(--sub)}
+#plotIssues:not(:empty){color:#964300;background:#fff8eb;border-radius:8px;margin-top:8px;padding:6px 10px;max-height:90px;overflow:auto;font-size:13px}
+#detail.comparing #reading span:first-child{max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #plotTools{display:flex;gap:4px;flex-wrap:wrap}
 #plotTools button{min-width:32px;min-height:32px;padding:0 10px;font-size:14px}
 #plotTools :is(#zoomIn,#zoomOut){font-size:18px}
@@ -204,6 +238,7 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <form id="filters">
 <div class="tools">
 <label class="search"><i data-icon="search"></i><input aria-label="Search records" name="q" type="search" maxlength="1000" placeholder="Search tests, batteries or projects"></label>
+<button id="compare" type="button" disabled title="Select two or more MAT measurements to compare"><i data-icon="compare"></i><span>Compare</span></button>
 <button id="toggle" type="button" aria-expanded="false" aria-controls="advanced"><i data-icon="filter"></i><span>Filters</span></button>
 <button class="icon" aria-label="Refresh" title="Refresh"><i data-icon="refresh"></i></button>
 </div>
@@ -222,9 +257,26 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
     <label>From (UTC)<input type="date" name="start"></label>
     <label>Through (UTC)<input type="date" name="end"></label>
   </div>
+  <div class="criteria" id="voltages">
+    <div>
+      <label for="startVoltage">Start voltage (V)<span> · Includes both limits</span></label>
+      <select id="startOp" aria-label="Start voltage comparison"><option value="gt">Above</option><option value="lt">Below</option><option value="between">Between</option></select>
+      <input id="startVoltage" type="number" step="any" placeholder="Any">
+      <span>to</span>
+      <input id="startVoltageMax" type="number" step="any" placeholder="Max" aria-label="Maximum start voltage (V)" hidden disabled>
+    </div>
+    <div>
+      <label for="endVoltage">End voltage (V)<span> · Includes both limits</span></label>
+      <select id="endOp" aria-label="End voltage comparison"><option value="gt">Above</option><option value="lt">Below</option><option value="between">Between</option></select>
+      <input id="endVoltage" type="number" step="any" placeholder="Any">
+      <span>to</span>
+      <input id="endVoltageMax" type="number" step="any" placeholder="Max" aria-label="Maximum end voltage (V)" hidden disabled>
+    </div>
+  </div>
 </div>
 <div id="searchError" role="alert"></div>
 </form>
+<div id="selection" hidden><div id="picks" aria-label="Selected tests"></div><button id="clearPicks">Clear selection</button></div>
 <table id="list" aria-label="Battery tests"><thead><tr id="columns"></tr></thead><tbody id="results"></tbody></table>
 <div id="empty" hidden>
 <svg viewBox="0 0 180 126" aria-hidden="true">
@@ -252,6 +304,8 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
       <button id="expandPlot" aria-label="Expand diagram" title="Expand diagram"><i data-icon="expand"></i></button>
     </div>
   </div>
+  <div id="plotIssues" role="status"></div>
+  <div id="plotLegend" role="group" aria-label="Visible tests" hidden></div>
   <div id="plotBody" hidden>
     <form id="axisForm" hidden>
       <div id="axisRanges">
@@ -326,6 +380,8 @@ footer{padding:12px}footer button{font-size:0;gap:0}dialog{padding:18px}
 <script>
 const $ = id => document.getElementById(id)
 const paths = {
+  zoom:'M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M7 10h6m-3-3v6',
+  compare:'M3 3v18h18M5 15c5-10 10-10 16-6M5 18c6-4 10-4 16-3',
   expand:'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5',
   shrink:'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
   search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
@@ -412,6 +468,7 @@ async function show(id) {
   try {
     const t=await request('/tests/'+id)
     if(current!==selected) return
+    $('detail').classList.remove('comparing')
     const ending=t.record_kind==='run_end'
     $('detailKind').textContent=ending ? 'Run end' : 'Test details'
     $('title').textContent=t.experiment_name
@@ -464,6 +521,57 @@ function cell(row,label,text,sub){
   if(sub) td.append(el('small',sub))
   return td
 }
+
+// Keep selections across pages and searches, keyed by immutable test ID.
+const picked=new Map(), pagePicks=new Map()
+const pickPage=el('input')
+pickPage.type='checkbox'
+pickPage.title='Select all MAT measurements on this page'
+pickPage.setAttribute('aria-label',pickPage.title)
+function refreshPicks(){
+  const count=picked.size
+  $('selection').hidden=!count || pageName!=='tests'
+  $('compare').hidden=pageName!=='tests'
+  $('compare').disabled=count<2
+  $('compare').querySelector('span').textContent=count ? 'Compare ('+count+')' : 'Compare'
+  $('compare').title=count<2 ? 'Select two or more MAT measurements to compare' : 'Compare selected Nyquist diagrams'
+  let checked=0
+  for(const [input,test] of pagePicks){
+    input.checked=picked.has(test.pair_id)
+    if(input.checked) checked++
+  }
+  pickPage.disabled=!pagePicks.size
+  pickPage.checked=checked>0 && checked===pagePicks.size
+  pickPage.indeterminate=checked>0 && checked<pagePicks.size
+  $('picks').replaceChildren(...Array.from(picked.values(),test=>{
+    const remove=el('button')
+    remove.title='Remove '+test.experiment_name
+    remove.setAttribute('aria-label',remove.title)
+    remove.append(el('span',test.label+' · '+test.time),icon('close'))
+    remove.onclick=()=>{picked.delete(test.pair_id);refreshPicks()}
+    return remove
+  }))
+}
+function selectTest(test,checked){
+  if(checked) picked.set(test.pair_id,test)
+  else picked.delete(test.pair_id)
+}
+pickPage.onchange=()=>{
+  for(const test of pagePicks.values()) selectTest(test,pickPage.checked)
+  refreshPicks()
+}
+$('clearPicks').onclick=()=>{picked.clear();refreshPicks()}
+$('compare').onclick=()=>{
+  if(picked.size<2) return
+  ++selected
+  const detail=$('detail')
+  delete detail.dataset.testId
+  $('title').textContent='Compare battery tests'
+  detail.classList.add('comparing')
+  detail.showModal()
+  detail.scrollTop=0
+  nyquist.compare([...picked.values()],request)
+}
 function addRow(t){
   const row=$('results').insertRow()
   row.onclick=()=>show(t.pair_id)
@@ -473,8 +581,22 @@ function addRow(t){
   symbol.append(icon(ending?'file':'wave'))
   const subtitle=[t.project || t.project_code,t.operator_name || t.username].filter(Boolean)
   if(subtitle.length) title.append(el('small',subtitle.join(' · ')))
+  const experiment=el('div'), pick=el('input')
+  experiment.className='experiment'
+  pick.type='checkbox'
+  pick.disabled=!t.can_plot
+  pick.setAttribute('aria-label','Compare '+t.experiment_name)
+  if(t.can_plot){
+    const test={pair_id:t.pair_id,experiment_name:t.experiment_name,
+      label:t.device_label || t.cell_name || t.tester_id || t.experiment_name,
+      time:t.measured_at ? stamp(t.measured_at)+' UTC' : t.experiment_name}
+    pagePicks.set(pick,test)
+    pick.onclick=e=>e.stopPropagation()
+    pick.onchange=()=>{selectTest(test,pick.checked);refreshPicks()}
+  }
   button.append(symbol,title)
-  row.insertCell().append(button)
+  experiment.append(pick,button)
+  row.insertCell().append(experiment)
   const battery=t.battery_id ? link(t.device_label,batteryPath(t.battery_id),'entityLink') : t.cell_name
   cell(row,'Battery',battery,[t.provider_name,t.batch].filter(Boolean).join(' · '))
   cell(row,'Instrument',t.tester_id || t.instrument_name,t.tester_id && t.instrument_name)
@@ -484,6 +606,12 @@ function addRow(t){
     cell(row,'Record',tag,'OCV '+voltage(t.end_voltage))
   }else{
     const type=cell(row,'Record',t.test_type || 'Measurement',t.procedure_name)
+    const {start_voltage_v:initial,end_voltage_v:final}=t
+    if(initial!=null || final!=null){
+      const summary=el('small',(initial?.toFixed(4) ?? '—')+' → '+(final?.toFixed(4) ?? '—')+' V')
+      summary.title='Start voltage → End voltage (V) · '+(initial ?? '—')+' → '+(final ?? '—')
+      type.append(summary)
+    }
     if(t.saturated){
       const tag=el('span','Saturated')
       tag.className='tag sat'
@@ -562,6 +690,26 @@ const pages={
 }
 let pageName='tests', scope=new URLSearchParams(), routeRevision=0
 const {q,start,end,kind,saturated}=$('filters').elements
+const voltageFilters=['start','end'].map(key=>({
+  key, op:$(key+'Op'), first:$(key+'Voltage'), upper:$(key+'VoltageMax'), mode:'gt'
+}))
+function updateVoltageInputs(field){
+  const {key,op,first,upper,mode}=field
+  const between=op.value==='between'
+  // Keep the upper threshold on the correct side when switching to or from Below.
+  if(between && mode==='lt'){
+    upper.value=first.value
+    first.value=''
+  }
+  if(mode==='between' && op.value==='lt') first.value=upper.value
+  if(!between) upper.value=''
+  field.mode=op.value
+  op.parentElement.classList.toggle('between',between)
+  upper.hidden=upper.disabled=!between
+  first.placeholder=between?'Min':'Any'
+  if(between) first.setAttribute('aria-label','Minimum '+key+' voltage (V)')
+  else first.removeAttribute('aria-label')
+}
 function crumb(text,href){
   $('crumbs').append(link(text,href),icon('right'))
 }
@@ -588,13 +736,21 @@ async function route(){
   $('subtitle').textContent=''
   $('crumbs').replaceChildren()
   $('columns').replaceChildren(...page.columns.map(title=>el('th',title)),el('th'))
+  if(pageName==='tests'){
+    const label=el('div')
+    label.className='experiment'
+    label.append(pickPage,page.columns[0])
+    $('columns').firstChild.replaceChildren(label)
+  }
+  pagePicks.clear()
+  refreshPicks()
   $('list').setAttribute('aria-label',page.title)
   $('results').replaceChildren()
   $('empty').hidden=true
   q.placeholder=page.placeholder
   $('searchField').replaceChildren(...Object.entries(page.fields).map(([field,label])=>new Option(label,field)))
   $('searchHelp').textContent=page.help
-  $('dates').hidden=pageName!=='tests'
+  $('dates').hidden=$('voltages').hidden=pageName!=='tests'
   $('advanced').hidden=true
   $('toggle').setAttribute('aria-expanded','false')
   $('filters').reset()
@@ -638,7 +794,9 @@ async function loadPage(startAt) {
     $('results').replaceChildren()
     $('empty').hidden=true
     const items=response[pageName]
+    pagePicks.clear()
     items.forEach(pageName==='tests'?addRow:addDirectoryRow)
+    refreshPicks()
     const n=items.length
     if(!n) {
       if(query.size>scope.size || startAt) empty('No matching '+page.plural,'Try a different search or filter.','Clear filters',()=>$('filters').reset())
@@ -651,6 +809,8 @@ async function loadPage(startAt) {
   } catch(e) {
     if(current!==revision) return
     $('results').replaceChildren()
+    pagePicks.clear()
+    refreshPicks()
     $('empty').hidden=true
     $('status').textContent='Unable to load '+page.plural
     $('searchError').textContent=e.message
@@ -666,13 +826,31 @@ function filter(){
   clearTimeout(pending)
   query=new URLSearchParams(scope)
   if(q.value.trim()) query.set('q',q.value.trim())
+  let count=0
   if(pageName==='tests'){
     if(start.value) query.set('measured_from',start.valueAsDate.toISOString())
     if(end.value) query.set('measured_before',new Date(end.valueAsNumber+86400000).toISOString())
     if(kind.value) query.set('kind',kind.value)
     if(saturated.value) query.set('saturated',saturated.value)
+    count=query.size-scope.size-(query.has('q')?1:0)
+    for(const {key,op,first,upper} of voltageFilters){
+      const between=op.value==='between'
+      const invalid=!first.validity.valid || (between && !upper.validity.valid)
+      if(invalid || (between && first.valueAsNumber>upper.valueAsNumber)){
+        ++revision
+        $('prev').disabled=$('next').disabled=true
+        $('status').textContent='Filters not applied'
+        $('searchError').textContent=invalid ? 'Enter a number in volts, or clear the voltage field.'
+          : 'The minimum '+key+' voltage must be less than or equal to the maximum.'
+        return
+      }
+      if(!first.value && !upper.value) continue
+      count++
+      const prefix=key+'_voltage_'
+      if(first.value) query.set(prefix+(between?'gte':op.value),first.value)
+      if(between && upper.value) query.set(prefix+'lte',upper.value)
+    }
   }
-  const count=query.size-scope.size-(query.has('q')?1:0)
   $('toggle').querySelector('span').textContent=count?'Filters ('+count+')':'Filters'
   $('logic').disabled=!q.value.trim()
   loadPage(0)
@@ -693,18 +871,31 @@ $('term').onkeydown=event=>{
   if(event.key==='Enter'){event.preventDefault();$('addTerm').click()}
 }
 $('filters').onsubmit=e=>{e.preventDefault();filter()}
-q.oninput=()=>{
+q.oninput=$('voltages').oninput=()=>{
   $('logic').disabled=!q.value.trim()
   clearTimeout(pending)
   pending=setTimeout(filter,250)
 }
 kind.onchange=saturated.onchange=filter
+for(const field of voltageFilters) field.op.onchange=()=>{
+  updateVoltageInputs(field)
+  filter()
+}
 start.onchange=end.onchange=()=>{
   end.min=start.value
   start.max=end.value
   if($('filters').reportValidity()) filter()
 }
-$('filters').onreset=()=>{end.min=start.max='';queueMicrotask(filter)}
+$('filters').onreset=()=>{
+  end.min=start.max=''
+  ++revision
+  clearTimeout(pending)
+  // The reset button clears the inputs after the event handler and its microtasks.
+  pending=setTimeout(()=>{
+    voltageFilters.forEach(updateVoltageInputs)
+    filter()
+  },0)
+}
 window.addEventListener('hashchange',route)
 for(const button of document.querySelectorAll('.close')) button.onclick=()=>button.closest('dialog').close()
 const uploadButton=$('pair').querySelector('.primary')

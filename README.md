@@ -27,15 +27,36 @@ Battery, run, date, record type and saturation filters apply to the entire
 expression. Both selected UTC dates are inclusive. Unknown saturation matches
 neither boolean value. The field picker lists the options for each tab.
 
+On **Tests → Filters**, choose **Between** for the start or end voltage and
+enter a minimum and maximum in volts. For example, a start range of 3.5 to
+3.6 V includes both 3.5 V and 3.6 V. Leave either limit blank for an open-ended
+range. **Above** and **Below** exclude values equal to the threshold. When
+you filter both voltages, measurements must match both conditions.
+The Record column shows start → end in volts. Hover over the values to see
+the precision used for filtering.
+
+Voltage filters use the measurement's own indexed header. A missing or
+unrecognized voltage cannot match a condition on that field. Values in mV
+are converted to V and readings with no unit are treated as V. Run endings
+record a separate open-circuit voltage and are excluded from voltage searches.
+Legacy records with only an on-disk header have no indexed voltages.
+
 The API runs the SQL migrations on startup. Each new file_pairs row links to one
 test_headers row containing the parsed JSON and both original filenames. Raw
 files stay on disk. Existing tests use the header on disk and stored filenames.
 Paired uploads preserve the supplied header. MAT-only uploads generate one.
+The first startup with migration 007 computes and indexes voltage columns for
+existing headers. Allow time and disk space for a one-time table rewrite and
+lock on large catalogs. Subsequent header writes update the columns automatically.
 
 - GET /tests supports q, limit (1–100, default 25), offset, measured_from
   (inclusive) and measured_before (exclusive). Use timestamps with UTC offsets.
   To scope results, use `battery_id`, `provider_id`, `run_id`,
-  `kind=measurement|run_end` or `saturated=true|false`.
+  `kind=measurement|run_end` or `saturated=true|false`. Append `_gte` or `_lte`
+  to `start_voltage` or `end_voltage` for inclusive limits, or `_gt` or `_lt`
+  for strict limits. For example, `GET /tests?start_voltage_gte=3.5&start_voltage_lte=3.6`.
+  Limits in volts apply before pagination. Responses include
+  `start_voltage_v`, `end_voltage_v` and `can_plot` (a MAT measurement candidate).
 - GET /providers and /batteries accept q, limit and offset. A provider ID
   narrows /batteries via `provider_id`. Use `unassigned=true` to find batteries
   whose provider is unknown. GET /providers/{provider_id} and
@@ -63,6 +84,15 @@ on both axes by default. Values are treated as ohms and small spectra display in
 milliohms. The files do not explicitly declare impedance units. Colors run
 from low to high frequency on a logarithmic scale where frequencies are
 available. Hover, tap or use the arrow keys to inspect a point.
+
+To compare measurements, check two or more MAT rows on the Tests page and
+choose **Compare**. The header checkbox selects eligible rows on this page.
+Selections persist across searches and pages until cleared or the tab reloads.
+Each test has its own color, and all curves share the same impedance units.
+The point readout identifies the test and frequency. Click a test label to
+show or hide its curve, or use its magnifier to zoom to that curve. **Fit**
+returns to all visible curves. Files are read one at a time. If any file cannot
+be plotted, its error appears alongside the other results.
 
 - Scroll over the plot or pinch to zoom at the pointer or gesture center.
   Drag to pan, or hold Shift and drag a rectangle to zoom into it.

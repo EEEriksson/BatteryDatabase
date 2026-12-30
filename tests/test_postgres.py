@@ -56,6 +56,7 @@ class InstrumentUploadTests(unittest.TestCase):
         self.assertEqual(row["production_date"], "2026-01-01")
         self.assertEqual(row["chemistry"], "NMC")
         self.assertEqual(row["capacity"], {"value": 3.3, "unit": "Ah"})
+        self.assertFalse(row["can_plot"])  # Original file was actual.csv.
         self.assertEqual(main.battery_detail(row["battery_id"])["provider_id"], row["provider_id"])
         self.assertEqual(main.provider_detail(row["provider_id"])["battery_count"], 1)
         self.assertEqual(row["measured_at"].timestamp(), 1794129330)
@@ -180,6 +181,109 @@ class InstrumentUploadTests(unittest.TestCase):
             UploadFile(BytesIO(b"sample"), filename="sample.mat"),
             is_run_end=is_run_end,
         )["pair_id"]
+
+    def test_voltage_filters_and_plot_candidates(self):
+        device = {"device_label": "Voltage sample"}
+
+        def record(minute, start, end, *, ending=False):
+            test = {"start_time": f"2026-09-12T10:{minute:02}:00Z",
+                    "test_conditions": {"start_voltage": start, "end_voltage": end}}
+            return self.save_header(device, test, is_run_end=ending)
+
+        first = record(1, {"value": 3.65, "unit": "V"}, {"value": 3200, "unit": "mV"})
+        second = record(2, {"value": "3.9e3", "unit": "mV"}, {"value": 3.15})
+        third = record(3, {"value": "3.4"}, {"value": "3.20", "unit": "V"})
+        marker = record(4, {"value": 4}, {"value": 3}, ending=True)
+        record(5, {"value": "1e999999999"}, {"value": "invalid"})
+        record(6, {"value": 4, "unit": "A"}, {"value": None})
+        self.save_header(device, {})
+
+        def ids(**filters):
+            return [r["pair_id"] for r in main.list_tests(**filters)["tests"]]
+
+        self.assertEqual(ids(start_voltage_gt=3.65), [second])
+        self.assertEqual(ids(start_voltage_lt=3.65), [third])
+        self.assertEqual(ids(end_voltage_gt=3.15), [third, first])
+        self.assertEqual(ids(end_voltage_lt=3.2), [second])
+        self.assertEqual(ids(kind="run_end", end_voltage_lt=3.2), [])
+        self.assertEqual(ids(q="tester:Other", start_voltage_gt=0), [])
+        self.assertEqual(ids(q="tester:SB3a", start_voltage_gt=3.5, start_voltage_lt=4,
+                             end_voltage_gt=3.1, end_voltage_lt=3.2), [second])
+
+        page = main.list_tests(start_voltage_gt=0, limit=1, offset=1)
+        self.assertTrue(page["has_more"])
+        row, = page["tests"]
+        self.assertEqual((row["pair_id"], row["start_voltage_v"], row["end_voltage_v"]),
+                         (second, 3.9, 3.15))
+        self.assertTrue(row["can_plot"])
+        self.assertNotIn("data_path", row)
+        ending = main.test_detail(marker)
+        self.assertFalse(ending["can_plot"])
+        self.assertIsNone(ending["end_voltage_v"])
+        self.assertEqual(ending["end_voltage"], {"value": 3})
+
+        # A pre-snapshot measurement can only be classified using its storage suffix.
+        self.cur.execute("""
+            INSERT INTO file_pairs(experiment_name, metadata_path, data_path)
+            VALUES ('legacy', 'header.json', 'old/test.MAT') RETURNING pair_id
+        """)
+        legacy = self.cur.fetchone()[0]
+        old, = main.list_tests(q="legacy")["tests"]
+        self.assertEqual(old["pair_id"], legacy)
+        self.assertTrue(old["can_plot"])
+        self.assertNotIn("data_path", old)
+        self.assertIsNone(old["start_voltage_v"])
+
+    def test_inclusive_voltage_ranges(self):
+        device = {"device_label": "Voltage range"}
+
+        def record(minute, start_mv, end_v, *, ending=False):
+            test = {"start_time": f"2026-09-12T10:{minute:02}:00Z", "test_conditions": {
+                "start_voltage": {"value": start_mv, "unit": "mV"},
+                "end_voltage": {"value": end_v, "unit": "V"}}}
+            return self.save_header(device, test, is_run_end=ending)
+
+        low = record(1, 3500, 3.6)
+        middle = record(2, 3550, 3.49)
+        high = record(3, 3600, 3.5)
+        outside = record(4, 3610, 3.55)
+        record(5, 3490, 3.61)
+        record(6, 3550, 3.55, ending=True)
+        self.save_header(device, {})
+
+        def ids(**filters):
+            return [r["pair_id"] for r in main.list_tests(**filters)["tests"]]
+
+        start = dict(start_voltage_gte=3.5, start_voltage_lte=3.6)
+        end = dict(end_voltage_gte=3.5, end_voltage_lte=3.6)
+        self.assertEqual(ids(**start), [high, middle, low])
+        self.assertEqual(ids(**end), [outside, high, low])
+        self.assertEqual(ids(**start, **end), [high, low])
+        self.assertEqual(ids(start_voltage_gte=3.5, start_voltage_lte=3.5), [low])
+        self.assertEqual(ids(end_voltage_gte=3.5, end_voltage_lte=3.5), [high])
+        self.assertEqual(ids(start_voltage_gt=3.5, start_voltage_lte=3.6), [high, middle])
+        self.assertEqual(ids(end_voltage_gte=3.5, end_voltage_lt=3.6), [outside, high])
+        page = main.list_tests(**start, limit=1, offset=1)
+        self.assertEqual([r["pair_id"] for r in page["tests"]], [middle])
+        self.assertTrue(page["has_more"])
+
+    def test_voltage_upgrade_and_header_changes(self):
+        migration = main.MIGRATIONS / "007_voltage_filters.sql"
+        self.cur.execute("ALTER TABLE test_headers DROP COLUMN start_voltage_v, DROP COLUMN end_voltage_v")
+        pair = self.save_header({"device_label": "Old cell"}, {"test_conditions": {
+            "start_voltage": {"value": 3100, "unit": "mV"}, "end_voltage": {"value": "NaN"}}})
+        for _ in range(2):
+            self.cur.execute(migration.read_text())
+        row, = main.list_tests(start_voltage_lt=3.2)["tests"]
+        self.assertEqual(row["start_voltage_v"], 3.1)
+        self.assertIsNone(row["end_voltage_v"])
+        self.cur.execute("""
+            UPDATE test_headers SET header = jsonb_set(
+                header, '{test,test_conditions,start_voltage}', '4.1'::jsonb
+            ) WHERE pair_id=%s
+        """, (pair,))
+        self.assertEqual(main.list_tests(start_voltage_lt=3.2)["tests"], [])
+        self.assertEqual(main.test_detail(pair)["start_voltage_v"], 4.1)
 
     def test_provider_and_battery_identity(self):
         legacy = {"device_id": "Sam33GJ3T-2", "serial_number": "2", "family": "33G3",

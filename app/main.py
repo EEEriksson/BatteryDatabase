@@ -5,6 +5,7 @@ from fastapi import Query
 from fastapi.responses import FileResponse, JSONResponse
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -423,6 +424,18 @@ def battery_detail(battery_id: UUID):
     return rows[0]
 
 
+def validate_voltage_range(field, gt, lt, gte, lte):
+    if any(v is not None and not math.isfinite(v) for v in (gt, lt, gte, lte)):
+        raise HTTPException(422, f"{field} limits must be finite numbers in volts")
+    if (gt is not None and gte is not None) or (lt is not None and lte is not None):
+        raise HTTPException(422, f"Use only one lower and one upper limit for {field}")
+    lower = gt if gt is not None else gte
+    upper = lt if lt is not None else lte
+    if lower is not None and upper is not None:
+        if lower > upper or (lower == upper and (gt is not None or lt is not None)):
+            raise HTTPException(422, f"{field} limits must define a nonempty range")
+
+
 @app.get("/tests")
 def list_tests(
     q: SearchQuery = "",
@@ -435,11 +448,26 @@ def list_tests(
     run_id: UUID | None = None,
     kind: Literal["measurement", "run_end"] | None = None,
     saturated: bool | None = None,
+    start_voltage_gt: float | None = None,
+    start_voltage_lt: float | None = None,
+    end_voltage_gt: float | None = None,
+    end_voltage_lt: float | None = None,
+    start_voltage_gte: float | None = None,
+    start_voltage_lte: float | None = None,
+    end_voltage_gte: float | None = None,
+    end_voltage_lte: float | None = None,
 ):
+    """Measurement voltages in V. Use gte/lte for inclusive limits and gt/lt for strict ones."""
     validate_measurement_range(measured_from, measured_before)
+    validate_voltage_range("start_voltage", start_voltage_gt, start_voltage_lt, start_voltage_gte, start_voltage_lte)
+    validate_voltage_range("end_voltage", end_voltage_gt, end_voltage_lt, end_voltage_gte, end_voltage_lte)
     rows = search_tests(q, measured_from, measured_before, limit + 1, offset,
                         battery_id=battery_id, provider_id=provider_id, run_id=run_id,
-                        kind=kind, saturated=saturated)
+                        kind=kind, saturated=saturated,
+                        start_voltage_gt=start_voltage_gt, start_voltage_lt=start_voltage_lt,
+                        end_voltage_gt=end_voltage_gt, end_voltage_lt=end_voltage_lt,
+                        start_voltage_gte=start_voltage_gte, start_voltage_lte=start_voltage_lte,
+                        end_voltage_gte=end_voltage_gte, end_voltage_lte=end_voltage_lte)
     return {"tests": rows[:limit], "has_more": len(rows) > limit}
 
 
